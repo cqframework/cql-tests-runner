@@ -140,8 +140,9 @@ function resultsEqualNormalized(expected: any, actual: any): boolean {
  * Compares two {lowClosed, low, highClosed, high} intervals, equating open and closed
  * forms of the same interval (FHIR-56226 / issue #85).
  *
- * FHIR `Range` cannot express open boundaries, so an engine reports `Interval[1.0, 1.4)`
- * as the closed `[1.0, 1.3]` plus a `quantity-precision` extension (precision 1). Expected
+ * An engine may mark an open `Range` boundary with the proposed `cqf-isOpen` extension, or
+ * report `Interval[1.0, 1.4)` as the closed `[1.0, 1.3]` plus a `quantity-precision` extension
+ * (precision 1), since FHIR `Range` has no way to express an open boundary itself. Expected
  * values parsed from the test suite may use either form. Both sides are therefore
  * normalized to closed boundaries by moving an open boundary one step inwards, and the
  * closed flags are consumed by that normalization rather than compared directly.

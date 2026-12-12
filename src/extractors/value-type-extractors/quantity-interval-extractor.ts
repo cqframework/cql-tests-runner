@@ -1,22 +1,25 @@
 import { BaseExtractor } from '../base-extractor.js';
+import { boundaryIsClosed } from '../../shared/interval-utils.js';
+
+/** A string that is present and non-empty, or `undefined`. */
+function nonEmptyString(value: any): string | undefined {
+	return typeof value === 'string' && value !== '' ? value : undefined;
+}
 
 /**
- * A Range boundary as the CQL Quantity shape CVL produces: `{value, unit}`.
+ * A Range boundary as the CQL Quantity shape CVL produces: `{value, unit}`, or `null` when
+ * the boundary has no value (absent, not an object, or `value` missing or null). A boundary
+ * with no value may still carry a cqf-isOpen extension, which the caller reads separately.
  *
- * The unit is taken from `Quantity.code` — the coded, comparable form — falling back to
- * `Quantity.unit` when a boundary carries only the human-readable unit, so a dimensioned
- * boundary is not silently reduced to a unitless one. A boundary that is absent, not an object,
- * or carries no `value` is treated as no boundary at all rather than throwing.
+ * The unit is taken from `Quantity.code`, the coded and comparable form. It falls back to
+ * `Quantity.unit` when `code` is missing or empty, so a dimensioned boundary is not silently
+ * reduced to a unitless one.
  */
 function boundaryQuantity(value: any): { value: any; unit: any } | null {
-	if (value === null || typeof value !== 'object' || !value.hasOwnProperty('value')) {
+	if (value === null || typeof value !== 'object' || value.value === null || value.value === undefined) {
 		return null;
 	}
-	const unit = value.hasOwnProperty('code')
-		? value.code
-		: value.hasOwnProperty('unit')
-			? value.unit
-			: null;
+	const unit = nonEmptyString(value.code) ?? nonEmptyString(value.unit) ?? null;
 	return { value: value.value, unit: unit };
 }
 
@@ -37,13 +40,14 @@ export class QuantityIntervalExtractor extends BaseExtractor {
 			return undefined;
 		}
 
-		const low = range.hasOwnProperty('low') ? boundaryQuantity(range.low) : null;
-		const high = range.hasOwnProperty('high') ? boundaryQuantity(range.high) : null;
+		const low = boundaryQuantity(range.low);
+		const high = boundaryQuantity(range.high);
 
 		return {
-			lowClosed: low !== null,
+			// A Range boundary with no value is unknown (open); cqf-isOpen on low / high overrides.
+			lowClosed: boundaryIsClosed(range.low, low !== null, false),
 			low: low,
-			highClosed: high !== null,
+			highClosed: boundaryIsClosed(range.high, high !== null, false),
 			high: high,
 		};
 	}

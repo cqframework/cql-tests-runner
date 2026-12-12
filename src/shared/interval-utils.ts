@@ -70,6 +70,40 @@ export function declaredCqlType(parameter: any): string | undefined {
 		: undefined;
 }
 
+/**
+ * Proposed extension marking a FHIR Period or Range boundary as open in CQL. It may appear
+ * whether or not the boundary has a value: on the Period's `_start` / `_end` primitive
+ * companion element, or on the Range's `low` / `high` Quantity. `valueBoolean: true` means
+ * open and `false` means closed. Not yet defined in the CQL IG or the FHIR extensions pack.
+ */
+export const IS_OPEN_URL = 'http://hl7.org/fhir/StructureDefinition/cqf-isOpen';
+
+/**
+ * Whether a FHIR Period or Range boundary is closed in CQL.
+ *
+ * A `cqf-isOpen` extension on the boundary element decides it outright. Without one, a
+ * boundary that has a value is closed. A boundary with no value takes its FHIR meaning,
+ * which the caller passes as `absentIsClosed`:
+ * - Period start: unknown, so open (`false`)
+ * - Period end: the interval continues indefinitely, so closed (`true`)
+ * - Range low / high: unknown, so open (`false`)
+ */
+export function boundaryIsClosed(
+	element: any,
+	hasValue: boolean,
+	absentIsClosed: boolean
+): boolean {
+	if (element !== null && typeof element === 'object' && Array.isArray(element.extension)) {
+		const extension = element.extension.find(
+			(e: any) => e !== null && typeof e === 'object' && e.url === IS_OPEN_URL
+		);
+		if (extension !== undefined && typeof extension.valueBoolean === 'boolean') {
+			return !extension.valueBoolean;
+		}
+	}
+	return hasValue || absentIsClosed;
+}
+
 const NUMERIC_POINT_TYPE = /^(?:System\.)?(Integer|Long|Decimal)$/;
 const NUMERIC_INTERVAL_TYPE = /^Interval<(?:System\.)?(Integer|Long|Decimal)>$/;
 const LIST_TYPE = /^List<(.+)>$/;

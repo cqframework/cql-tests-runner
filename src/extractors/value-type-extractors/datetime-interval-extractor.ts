@@ -1,5 +1,5 @@
 import { BaseExtractor } from '../base-extractor.js';
-import { declaredCqlType } from '../../shared/interval-utils.js';
+import { boundaryIsClosed, declaredCqlType } from '../../shared/interval-utils.js';
 import {
 	applyDeclaredTimePrecision,
 	format_date,
@@ -54,19 +54,22 @@ export class DateTimeIntervalExtractor extends BaseExtractor {
 
 		// Period boundaries are FHIR dateTimes, so a boundary coarser than seconds arrives
 		// zero-padded with its real precision on the `_start`/`_end` companion element.
-		const low = period.hasOwnProperty('start')
-			? format(applyDeclaredTimePrecision(period.start, period._start))
-			: null;
-		const high = period.hasOwnProperty('end')
-			? format(applyDeclaredTimePrecision(period.end, period._end))
-			: null;
+		// A boundary that is present but null (`start: null`) has no value, the same as an absent one.
+		const low =
+			typeof period.start === 'string'
+				? format(applyDeclaredTimePrecision(period.start, period._start))
+				: null;
+		const high =
+			typeof period.end === 'string'
+				? format(applyDeclaredTimePrecision(period.end, period._end))
+				: null;
 
 		return {
-			lowClosed: low !== null,
+			// A Period with no start has an unknown low boundary (open). One with no end continues
+			// indefinitely (closed). cqf-isOpen on `_start` / `_end` overrides either.
+			lowClosed: boundaryIsClosed(period._start, low !== null, false),
 			low: low,
-			// An absent boundary is unbounded, so it is not closed. Matching
-			// NumericIntervalExtractor keeps `Interval[x, null)` comparable either way it arrives.
-			highClosed: high !== null,
+			highClosed: boundaryIsClosed(period._end, high !== null, true),
 			high: high,
 		};
 	}
