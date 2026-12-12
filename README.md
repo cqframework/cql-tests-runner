@@ -132,7 +132,7 @@ are gated. What a `CapabilityStatement` *does* declare is which operations a ser
 
 | Setting | Required | Default | What it does |
 | --- | --- | --- | --- |
-| `QuickTest` | yes | `true` | Smoke-test mode. When `true`, loading stops after the **first group of the first test file**, so only a handful of tests run. Use it to check connectivity to a server, not to assess conformance. Equivalent to the `--quick` CLI flag. Note that it defaults to `true` when neither the file nor `QUICK_TEST` sets it, so set it to `false` for a full run. |
+| `QuickTest` | yes | `false` | Smoke-test mode. When `true`, loading stops after the **first group of the first test file**, so only a handful of tests run. Use it to check connectivity to a server, not to assess conformance. Equivalent to the `--quick` CLI flag. |
 
 To skip tests, add entries to the `SkipList` with the corresponding `testsName`, `groupName`, `testName`, and `reason`.
 

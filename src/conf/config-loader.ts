@@ -158,7 +158,7 @@ export class ConfigLoader implements Config {
 			return configValue as boolean;
 		}
 
-		return true;
+		return false;
 	}
 
 	skipListMap(): Map<string, string> {

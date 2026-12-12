@@ -31,7 +31,7 @@ export function setQuickTestSetting(configData: any): boolean {
     return configValue as boolean;
   }
 
-  return true;
+  return false;
 }
 
 /**
