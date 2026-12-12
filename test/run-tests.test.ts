@@ -418,7 +418,9 @@ describe('Library-style tests (TestRunner)', () => {
     expect(ResultsShared.generateParametersResource).toHaveBeenCalledWith(
       expect.objectContaining({ expression: 'output' }),
       '$evaluate',
-      'https://hl7.org/fhir/uv/cql/Library/SimpleOverloadMatching|1.0.0'
+      'https://hl7.org/fhir/uv/cql/Library/SimpleOverloadMatching|1.0.0',
+      // Build.CqlFileVersion, defaulted because baseConfig leaves it unset.
+      '1.0.0'
     );
 
     // The library is published before evaluation and removed afterwards.
