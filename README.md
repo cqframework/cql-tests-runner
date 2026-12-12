@@ -83,14 +83,16 @@ actually does; the schema is the place to look for the exact types and required 
 
 | Setting | Required | Default | What it does |
 | --- | --- | --- | --- |
-| `CqlFileVersion` | yes | `1.0.0` | The version literal written into the `library` declaration of each `.cql` file produced by the `build-cql` command — `CqlFileVersion: "1.0.0"` yields `library CqlAggregateTest version '1.0.0'`. Use plain semantic versioning. It has **no effect on running tests**, and is unrelated to the CQL language version (see `CqlVersion`). Only `build-cql` reads it. |
+| `CqlFileVersion` | yes | `1.0.0` | The version literal written into the `library` declaration of each `.cql` file produced by the `build-cql` command — `CqlFileVersion: "1.0.0"` yields `library CqlAggregateTest version '1.0.0'`. Use plain semantic versioning. With `CqlOperation: "$evaluate"`, the runner also requests each generated library by this version (`.../Library/CqlAggregateTest|1.0.0`), so it must match the version of the libraries loaded on the server — rebuild and reload them after changing it. It has no effect with `$cql`, and is unrelated to the CQL language version (see `CqlVersion`). |
 | `CqlOutputPath` | yes | `./cql` | Directory `build-cql` writes generated `.cql` files to. The `build-cql` CLI output argument takes precedence. |
 | `CqlVersion` | no | `1.5` | The CQL language version the target engine implements. Drives version gating: tests carrying a `version`/`versionTo` outside this are skipped rather than run (for example the CQL 2.0 `Slice` tests are skipped against a 1.5 engine). Declared here, **not** detected from the server — see [Engine and version reporting](#engine-and-version-reporting). |
-| `testsRunDescription` | no | — | Free-text label for the run, copied into the results report. |
-| `cqlTranslator` | no | `Unknown` | Name of the translator under test. Recorded in the results report only. |
-| `cqlTranslatorVersion` | no | `Unknown` | Version of the translator. Recorded in the results report only. |
-| `cqlEngine` | no | `Unknown` | Name of the engine under test. Recorded in the results report only. |
-| `cqlEngineVersion` | no | `Unknown` | Version of the engine. Recorded in the results report only. |
+| `testsRunDescription` | no | — (see note) | Free-text label for the run, copied into the results report. |
+| `cqlTranslator` | no | `Unknown` (see note) | Name of the translator under test. Recorded in the results report only. |
+| `cqlTranslatorVersion` | no | `Unknown` (see note) | Version of the translator. Recorded in the results report only. |
+| `cqlEngine` | no | `Unknown` (see note) | Name of the engine under test. Recorded in the results report only. |
+| `cqlEngineVersion` | no | `Unknown` (see note) | Version of the engine. Recorded in the results report only. |
+
+Note: the defaults above apply to the CLI. When a configuration is submitted through the server or MCP endpoints, `testsRunDescription`, `cqlTranslator`, `cqlTranslatorVersion`, `cqlEngine` and `cqlEngineVersion` default to `No configuration provided` instead.
 
 ##### Engine and version reporting
 
@@ -130,7 +132,7 @@ are gated. What a `CapabilityStatement` *does* declare is which operations a ser
 
 | Setting | Required | Default | What it does |
 | --- | --- | --- | --- |
-| `QuickTest` | yes | `false` | Smoke-test mode. When `true`, loading stops after the **first group of the first test file**, so only a handful of tests run. Use it to check connectivity to a server, not to assess conformance. Equivalent to the `--quick` CLI flag. |
+| `QuickTest` | yes | `true` | Smoke-test mode. When `true`, loading stops after the **first group of the first test file**, so only a handful of tests run. Use it to check connectivity to a server, not to assess conformance. Equivalent to the `--quick` CLI flag. Note that it defaults to `true` when neither the file nor `QUICK_TEST` sets it, so set it to `false` for a full run. |
 
 To skip tests, add entries to the `SkipList` with the corresponding `testsName`, `groupName`, `testName`, and `reason`.
 
@@ -262,7 +264,7 @@ export CQL_TESTS_PATH=cql-tests/tests/cql
 ```
 
 Every environment variable below takes precedence over the corresponding value in the
-configuration file. An unset variable falls back to the file, and then to the default listed in
+configuration file. An unset or empty variable falls back to the file, and then to the default listed in
 the [Configuration Reference](#configuration-reference).
 
 | Environment variable | Overrides |
@@ -278,7 +280,7 @@ the [Configuration Reference](#configuration-reference).
 | `CQL_ENGINE` | `Build.cqlEngine` |
 | `CQL_ENGINE_VERSION` | `Build.cqlEngineVersion` |
 | `RESULTS_PATH` | `Tests.ResultsPath` |
-| `SKIP_LIST` | `Tests.SkipList` — a JSON array string. If it fails to parse, a warning is logged and the value in the configuration file is used. |
+| `SKIP_LIST` | `Tests.SkipList` — a JSON array string. If it fails to parse or is not an array, a warning is logged and the value in the configuration file is used. |
 | `ONLY_LIST` | `Tests.OnlyList` — a JSON array string, same parse-failure behaviour as `SKIP_LIST`. |
 | `QUICK_TEST` | `Debug.QuickTest` — only the exact string `true` enables it; any other value is `false`. |
 

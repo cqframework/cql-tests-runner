@@ -167,7 +167,8 @@ export function responseIndicatesError(status: number | undefined, responseBody:
 export function generateParametersResource(
 	result: InternalTestResult,
 	cqlEndpoint: string,
-	libraryCanonical?: string
+	libraryCanonical?: string,
+	cqlFileVersion?: string
 ): Parameters {
 	let data: Parameters;
 
@@ -217,6 +218,11 @@ export function generateParametersResource(
 			],
 		};
 	} else if (cqlEndpoint === '$evaluate') {
+		if (!cqlFileVersion) {
+			throw new Error(
+				'The Library/$evaluate operation requires the configured Build.CqlFileVersion'
+			);
+		}
 		data = {
 			resourceType: 'Parameters',
 			parameter: [
@@ -225,7 +231,7 @@ export function generateParametersResource(
 					valueCanonical:
 						// Version must match the `library ... version` literal build-cql stamps into
 						// the generated libraries, i.e. the configured Build.CqlFileVersion.
-						'https://hl7.org/fhir/uv/cql/Library/' + result.testsName + '|1.0.0',
+						'https://hl7.org/fhir/uv/cql/Library/' + result.testsName + '|' + cqlFileVersion,
 				},
 				{
 					name: 'expression',

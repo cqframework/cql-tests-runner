@@ -184,7 +184,8 @@ export async function runTest(
 		const data = generateParametersResource(
 			result,
 			config.FhirServer.CqlOperation,
-			publishedLibrary?.canonical
+			publishedLibrary?.canonical,
+			config.Build.CqlFileVersion
 		);
 
 		const response = await fetch(apiUrl, {
