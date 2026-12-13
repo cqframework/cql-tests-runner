@@ -116,8 +116,10 @@ function resultsEqualNormalized(expected: any, actual: any, options: ComparisonO
 		return true;
 	}
 
+	// Only a number can equal a number: subtraction would coerce `null`, `true`, `"2"`, `[2]`
+	// and `""` to numbers, so `0` would match `null` and `2` would match `[2]`.
 	if (typeof expected === 'number') {
-		return Math.abs(actual - expected) < EPSILON;
+		return typeof actual === 'number' && Math.abs(actual - expected) < EPSILON;
 	}
 
 	if (typeof expected === 'bigint') {
@@ -128,8 +130,9 @@ function resultsEqualNormalized(expected: any, actual: any, options: ComparisonO
 		return true;
 	}
 
-	// DateTimes are equal when they denote the same instant, reading an offset-less one at the
-	// evaluation offset (`Z` and `+00:00`, or `@…T10:20:30` evaluated at -06:00 and `…-06:00`).
+	// DateTimes are equal as values: the same precision, offset and wall-clock time, reading an
+	// offset-less one at the evaluation offset (`Z` and `+00:00`, or `@…T10:20:30` evaluated at
+	// -06:00 and `…-06:00`). The same instant at different offsets is not equal.
 	if (typeof expected === 'string' && typeof actual === 'string') {
 		const sameDateTime = dateTimeLiteralsEqual(
 			expected,
@@ -321,7 +324,7 @@ function boundariesEqual(
 			if (temporalBoundariesEqualAcrossClosure(open, closed, side)) {
 				return true;
 			}
-			// A DateTime boundary is compared as resultsEqual compares DateTimes: as an instant,
+			// A DateTime boundary is compared as resultsEqual compares DateTimes: as a value,
 			// reading a side without an offset at the evaluation offset.
 			const moved = stepTemporalBoundaryInwards(open, side);
 			return (
