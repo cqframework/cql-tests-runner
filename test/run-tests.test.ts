@@ -3,6 +3,18 @@ import { TestRunner } from '../src/services/test-runner.js';
 import * as ResultsUtils from '../src/shared/results-utils.js';
 import * as ResultsShared from '../src/shared/results-shared.js';
 
+// The run-start probe of evaluation-request support makes its own requests; these tests count and
+// sequence fetch calls, so it is replaced with a fixed answer (it has its own tests).
+vi.mock('../src/shared/evaluation-request-probe', async orig => ({
+  ...(await orig<typeof import('../src/shared/evaluation-request-probe.js')>()),
+  probeEvaluationRequestSupport: vi.fn().mockResolvedValue({
+    defaultTimezoneOffset: 'Z',
+    timestampParameterHonored: null,
+    timezoneHeaderHonored: null,
+    serverTimezoneOffset: null,
+  }),
+}));
+
 vi.mock('../src/loaders/test-loader', () => ({
   TestLoader: { load: vi.fn().mockReturnValue([]) },
 }));
@@ -113,6 +125,63 @@ describe('RunTests filtering (TestRunner)', () => {
       failCount: 0,
       errorCount: 0,
     });
+  });
+
+  it('skips every test in a suite named without group or test', async () => {
+    const config = {
+      ...baseConfig,
+      Tests: { ...baseConfig.Tests, SkipList: [{ testsName: 'Suite1', reason: 'Whole suite' }] },
+    };
+
+    const results = await runner.runTests(config, { useAxios: false });
+    expect(results.results.map(r => [r.testStatus, r.skipMessage])).toEqual([
+      ['skip', 'Skipped by config: Whole suite'],
+      ['skip', 'Skipped by config: Whole suite'],
+    ]);
+    expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining('$cql'), expect.anything());
+  });
+
+  it('reports the test-level reason over a group-level one', async () => {
+    const config = {
+      ...baseConfig,
+      Tests: {
+        ...baseConfig.Tests,
+        SkipList: [
+          { testsName: 'Suite1', groupName: 'Group1', reason: 'Whole group' },
+          { testsName: 'Suite1', groupName: 'Group1', testName: 'Test2', reason: 'Just Test2' },
+        ],
+      },
+    };
+
+    const results = await runner.runTests(config, { useAxios: false });
+    const messages = Object.fromEntries(results.results.map(r => [r.testName, r.skipMessage]));
+    expect(messages).toEqual({
+      Test1: 'Skipped by config: Whole group',
+      Test2: 'Skipped by config: Just Test2',
+    });
+  });
+
+  it('runs every test in a group named in OnlyList', async () => {
+    const config = {
+      ...baseConfig,
+      Tests: { ...baseConfig.Tests, OnlyList: [{ testsName: 'Suite1', groupName: 'Group1' }] },
+    };
+
+    const results = await runner.runTests(config, { useAxios: false });
+    expect(results.results.map(r => r.testStatus)).toEqual(['pass', 'pass']);
+  });
+
+  it('skips tests outside a suite named in OnlyList', async () => {
+    const config = {
+      ...baseConfig,
+      Tests: { ...baseConfig.Tests, OnlyList: [{ testsName: 'Suite2' }] },
+    };
+
+    const results = await runner.runTests(config, { useAxios: false });
+    expect(results.results.map(r => [r.testStatus, r.skipMessage])).toEqual([
+      ['skip', 'Skipped by OnlyList filter'],
+      ['skip', 'Skipped by OnlyList filter'],
+    ]);
   });
 
   it('runs only tests in OnlyList (others skipped)', async () => {
@@ -464,7 +533,10 @@ describe('Library-style tests (TestRunner)', () => {
     expect(ResultsShared.generateParametersResource).toHaveBeenCalledWith(
       expect.objectContaining({ expression: 'output' }),
       '$evaluate',
-      'https://hl7.org/fhir/uv/cql/Library/SimpleOverloadMatching|1.0.0'
+      'https://hl7.org/fhir/uv/cql/Library/SimpleOverloadMatching|1.0.0',
+      // Build.CqlFileVersion, defaulted because baseConfig leaves it unset.
+      '1.0.0',
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
     );
 
     // The library is published before evaluation and removed afterwards.

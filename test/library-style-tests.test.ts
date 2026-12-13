@@ -231,6 +231,25 @@ describe('Library/$evaluate parameters', () => {
 		);
 	});
 
+	test('expression tests reference the generated library at the configured CqlFileVersion', () => {
+		const result = new Result('CqlAggregateTest', 'AggregateTests', {
+			name: 'FactorialOfFive',
+			expression: { text: '1' },
+			output: [{ text: '1' }],
+			capability: [],
+		} as unknown as Test);
+
+		for (const version of ['1.0.0', '1.0.000']) {
+			const parameters = generateParametersResource(result, '$evaluate', undefined, version);
+			expect(parameters.parameter![0].valueCanonical).toBe(
+				`https://hl7.org/fhir/uv/cql/Library/CqlAggregateTest|${version}`
+			);
+		}
+		expect(() => generateParametersResource(result, '$evaluate')).toThrow(
+			/Build\.CqlFileVersion/
+		);
+	});
+
 	test('requires the library to have been published', () => {
 		const result = new Result('OverloadMatching', 'OverloadMatching', libraryTest());
 
