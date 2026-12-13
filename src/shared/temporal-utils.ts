@@ -117,6 +117,20 @@ function canonical(literal: string): string {
 }
 
 /**
+ * An open boundary moved one unit of its own precision inwards (successor for a low boundary,
+ * predecessor for a high one), or `undefined` when it is not a temporal literal or the step
+ * leaves the CQL domain.
+ */
+export function stepTemporalBoundaryInwards(
+	openBoundary: string,
+	side: 'low' | 'high'
+): string | undefined {
+	const open = parse(openBoundary);
+	const moved = open === undefined ? undefined : shift(open, side === 'low' ? 1 : -1);
+	return moved === undefined ? undefined : format(moved);
+}
+
+/**
  * Whether two temporal boundaries are the same point when exactly one of them is open:
  * the open one is moved one unit of its precision inwards (successor for a low boundary,
  * predecessor for a high one) and must then equal the closed one. Returns `false` when

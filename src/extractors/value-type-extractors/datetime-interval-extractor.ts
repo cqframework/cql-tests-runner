@@ -2,6 +2,7 @@ import { BaseExtractor } from '../base-extractor.js';
 import { declaredCqlType, isAbsentUnknown } from '../../shared/interval-utils.js';
 import { isTemporalExtreme } from '../../shared/temporal-utils.js';
 import {
+	applyDeclaredHasOffset,
 	applyDeclaredTimePrecision,
 	format_date,
 	format_datetime,
@@ -56,14 +57,11 @@ export class DateTimeIntervalExtractor extends BaseExtractor {
 		// Period boundaries are FHIR dateTimes, so a boundary coarser than seconds arrives
 		// zero-padded with its real precision on the `_start`/`_end` companion element.
 		// A boundary that is present but null (`start: null`) has no value, the same as an absent one.
-		const low =
-			typeof period.start === 'string'
-				? format(applyDeclaredTimePrecision(period.start, period._start))
-				: null;
-		const high =
-			typeof period.end === 'string'
-				? format(applyDeclaredTimePrecision(period.end, period._end))
-				: null;
+		// A boundary marked `time-hasOffset: false` carries an offset only because FHIR requires one.
+		const boundary = (value: string, element: any) =>
+			format(applyDeclaredHasOffset(applyDeclaredTimePrecision(value, element), element));
+		const low = typeof period.start === 'string' ? boundary(period.start, period._start) : null;
+		const high = typeof period.end === 'string' ? boundary(period.end, period._end) : null;
 
 		// See interval-utils for the boundary mapping. A missing start is unknown (open null). A
 		// missing end continues indefinitely (closed null) unless `_end` carries data-absent-reason

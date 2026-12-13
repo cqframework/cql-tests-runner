@@ -6,7 +6,22 @@ import {
 	type IntervalMeta,
 	type IntervalPointType,
 } from './interval-utils.js';
-import { isTemporalExtreme, temporalBoundariesEqualAcrossClosure } from './temporal-utils.js';
+import { dateTimeLiteralsEqual } from './datetime-comparison.js';
+import {
+	isTemporalExtreme,
+	stepTemporalBoundaryInwards,
+	temporalBoundariesEqualAcrossClosure,
+} from './temporal-utils.js';
+
+/** Context a comparison needs beyond the two values. */
+export interface ComparisonOptions {
+	/**
+	 * The timezone offset, in minutes east of UTC, the evaluation actually ran at. A DateTime written
+	 * without an offset is read at this offset. When undefined, such a DateTime only equals another
+	 * without an offset.
+	 */
+	evaluationOffsetMinutes?: number;
+}
 
 /** Numeric tolerance for scalar comparison (interval boundaries use half their step). */
 const EPSILON = 0.00000001;
@@ -44,10 +59,11 @@ function longEquals(expected: bigint, actual: any): boolean {
  *   values, such as system/version/display. Those should not make an object
  *   unequal to the same object with those properties omitted.
  */
-export function resultsEqual(expected: any, actual: any): boolean {
+export function resultsEqual(expected: any, actual: any, options: ComparisonOptions = {}): boolean {
 	return resultsEqualNormalized(
 		normalizeForComparison(expected),
-		normalizeForComparison(actual)
+		normalizeForComparison(actual),
+		options
 	);
 }
 
@@ -91,7 +107,7 @@ function normalizeForComparison(value: any): any {
 	return value;
 }
 
-function resultsEqualNormalized(expected: any, actual: any): boolean {
+function resultsEqualNormalized(expected: any, actual: any, options: ComparisonOptions): boolean {
 	if (expected === undefined && actual === undefined) {
 		return true;
 	}
@@ -112,6 +128,19 @@ function resultsEqualNormalized(expected: any, actual: any): boolean {
 		return true;
 	}
 
+	// DateTimes are equal when they denote the same instant, reading an offset-less one at the
+	// evaluation offset (`Z` and `+00:00`, or `@…T10:20:30` evaluated at -06:00 and `…-06:00`).
+	if (typeof expected === 'string' && typeof actual === 'string') {
+		const sameDateTime = dateTimeLiteralsEqual(
+			expected,
+			actual,
+			options.evaluationOffsetMinutes
+		);
+		if (sameDateTime !== undefined) {
+			return sameDateTime;
+		}
+	}
+
 	if (
 		typeof expected !== 'object' ||
 		expected === null ||
@@ -122,7 +151,7 @@ function resultsEqualNormalized(expected: any, actual: any): boolean {
 	}
 
 	if (isIntervalShaped(expected) && isIntervalShaped(actual)) {
-		return intervalsEqual(expected, actual);
+		return intervalsEqual(expected, actual, options);
 	}
 
 	const expectedKeys = Object.keys(expected);
@@ -131,7 +160,10 @@ function resultsEqualNormalized(expected: any, actual: any): boolean {
 	if (expectedKeys.length !== actualKeys.length) return false;
 
 	for (const key of expectedKeys) {
-		if (!actualKeys.includes(key) || !resultsEqualNormalized(expected[key], actual[key])) {
+		if (
+			!actualKeys.includes(key) ||
+			!resultsEqualNormalized(expected[key], actual[key], options)
+		) {
 			return false;
 		}
 	}
@@ -155,7 +187,11 @@ function resultsEqualNormalized(expected: any, actual: any): boolean {
  * fall back to the structural comparison: closed flags must match and the values must be
  * `resultsEqual`.
  */
-export function intervalsEqual(expected: any, actual: any): boolean {
+export function intervalsEqual(
+	expected: any,
+	actual: any,
+	options: ComparisonOptions = {}
+): boolean {
 	const meta = getIntervalMeta(actual);
 
 	return (
@@ -166,7 +202,8 @@ export function intervalsEqual(expected: any, actual: any): boolean {
 			actual.lowClosed === true,
 			'low',
 			stepFor('low', meta),
-			meta?.pointType
+			meta?.pointType,
+			options
 		) &&
 		boundariesEqual(
 			expected.high,
@@ -175,7 +212,8 @@ export function intervalsEqual(expected: any, actual: any): boolean {
 			actual.highClosed === true,
 			'high',
 			stepFor('high', meta),
-			meta?.pointType
+			meta?.pointType,
+			options
 		)
 	);
 }
@@ -244,7 +282,8 @@ function boundariesEqual(
 	actualClosed: boolean,
 	side: 'low' | 'high',
 	step: number,
-	pointType?: IntervalPointType
+	pointType: IntervalPointType | undefined,
+	options: ComparisonOptions
 ): boolean {
 	// A closed null boundary is the minimum (low) or maximum (high) of the point type, which
 	// is how an engine has to send it in a Range, or a Period start. Equate the two forms.
@@ -276,11 +315,24 @@ function boundariesEqual(
 			typeof expectedBoundary === 'string' &&
 			typeof actualBoundary === 'string'
 		) {
-			return expectedClosed
-				? temporalBoundariesEqualAcrossClosure(actualBoundary, expectedBoundary, side)
-				: temporalBoundariesEqualAcrossClosure(expectedBoundary, actualBoundary, side);
+			const [open, closed] = expectedClosed
+				? [actualBoundary, expectedBoundary]
+				: [expectedBoundary, actualBoundary];
+			if (temporalBoundariesEqualAcrossClosure(open, closed, side)) {
+				return true;
+			}
+			// A DateTime boundary is compared as resultsEqual compares DateTimes: as an instant,
+			// reading a side without an offset at the evaluation offset.
+			const moved = stepTemporalBoundaryInwards(open, side);
+			return (
+				moved !== undefined &&
+				dateTimeLiteralsEqual(moved, closed, options.evaluationOffsetMinutes) === true
+			);
 		}
-		return expectedClosed === actualClosed && resultsEqual(expectedBoundary, actualBoundary);
+		return (
+			expectedClosed === actualClosed &&
+			resultsEqual(expectedBoundary, actualBoundary, options)
+		);
 	}
 
 	const expectedIsQuantity = isQuantityBoundary(expectedBoundary);
@@ -298,7 +350,7 @@ function boundariesEqual(
 			if (key === 'value' || key === 'unit') continue;
 			if (
 				!actualKeys.includes(key) ||
-				!resultsEqual(expectedBoundary[key], actualBoundary[key])
+				!resultsEqual(expectedBoundary[key], actualBoundary[key], options)
 			) {
 				return false;
 			}
