@@ -1,7 +1,11 @@
 /**
  * A parsed `cqf-cqlType` value, such as `System.Integer`, `List<Interval<System.Date>>` or
- * `Tuple<a System.Integer, b List<System.String>>`. `fields` is set for a Tuple, `args` for
+ * `Tuple { a System.Integer, b List<System.String> }`. `fields` is set for a Tuple, `args` for
  * any other generic type (List, Interval, Choice).
+ *
+ * A Tuple type is accepted in CQL's own syntax, with braces (`Tuple { a System.Integer }`, and
+ * `Tuple{}` for the empty tuple as Using CQL with FHIR spells it), and in the angle-bracket form
+ * cql-execution sends (`Tuple<a System.Integer>`).
  */
 export type CqlType = {
 	name: string;
@@ -37,11 +41,14 @@ export function parseCqlType(text: string): CqlType | undefined {
 		const name = identifier();
 		if (name === undefined) return undefined;
 		skipSpaces();
-		if (text[position] !== '<') return { name: name, args: [] };
-		position++;
-
-		if (name === 'Tuple') {
+		if (name === 'Tuple' && (text[position] === '{' || text[position] === '<')) {
+			const close = text[position] === '{' ? '}' : '>';
+			position++;
 			const fields = new Map<string, CqlType>();
+			// `Tuple{}` is the empty tuple; the angle-bracket form always has a field.
+			if (close === '}' && expect('}')) {
+				return { name: name, args: [], fields: fields };
+			}
 			do {
 				skipSpaces();
 				const field = identifier();
@@ -50,8 +57,10 @@ export function parseCqlType(text: string): CqlType | undefined {
 				if (type === undefined) return undefined;
 				fields.set(field, type);
 			} while (expect(','));
-			return expect('>') ? { name: name, args: [], fields: fields } : undefined;
+			return expect(close) ? { name: name, args: [], fields: fields } : undefined;
 		}
+		if (text[position] !== '<') return { name: name, args: [] };
+		position++;
 
 		const args: CqlType[] = [];
 		do {

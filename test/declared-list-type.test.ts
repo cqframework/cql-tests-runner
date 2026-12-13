@@ -156,6 +156,59 @@ describe('nested lists take their shape from the parent type', () => {
 		);
 		expect(extractor.extract(body)).toStrictEqual([{ x: [1], y: 2 }]);
 	});
+
+	test("a tuple type in CQL's braces syntax types its fields the same way", () => {
+		const body = response(
+			typed('Tuple { a System.Integer, b List<System.String> }', {
+				part: [
+					{ name: 'a', valueInteger: 1 },
+					{ name: 'b', part: [{ name: 'element', valueString: 'x' }] },
+				],
+			})
+		);
+		expect(extractor.extract(body)).toStrictEqual({ a: 1, b: ['x'] });
+		expect(passes("Tuple{a: 1, b: {'x'}}", body)).toBe(true);
+		expect(passes("Tuple{a: 1, b: 'x'}", body)).toBe(false);
+	});
+});
+
+describe('a List type declared on the first return only', () => {
+	// Using CQL with FHIR's list examples put cqf-cqlType on the first entry alone.
+	const tupleEntry = (x: number, y: number) => ({
+		part: [
+			{ name: 'x', part: [{ name: 'element', valueInteger: x }] },
+			{ name: 'y', valueInteger: y },
+		],
+	});
+
+	test('applies to every return', () => {
+		const body = response(
+			typed('List<Tuple { x List<System.Integer>, y System.Integer }>', tupleEntry(1, 2)),
+			typed(undefined, tupleEntry(3, 4))
+		);
+		expect(extractor.extract(body)).toStrictEqual([
+			{ x: [1], y: 2 },
+			{ x: [3], y: 4 },
+		]);
+	});
+
+	test('does not apply when the first declares a non-list type', () => {
+		// Several returns with a single-value type is contradictory, so the hint decides.
+		const body = response(
+			typed('System.String', { valueString: 'a' }),
+			typed(undefined, { valueString: 'b' })
+		);
+		expect(passes("{'a', 'b'}", body)).toBe(true);
+	});
+
+	test('does not apply when a later return declares a type of its own', () => {
+		// Declared on more than the first entry, every entry must agree; a mix is left to the hint.
+		const body = response(
+			typed('List<System.String>', { valueString: 'a' }),
+			typed('System.String', { valueString: 'b' })
+		);
+		expect(passes("{'a', 'b'}", body)).toBe(true);
+	});
 });
 
 describe('parseCqlType', () => {
@@ -182,17 +235,43 @@ describe('parseCqlType', () => {
 		expect(parseCqlType(text)).toStrictEqual(expected);
 	});
 
-	test('tuple fields', () => {
-		const type = parseCqlType('Tuple<a System.Integer, b List<System.String>>');
+	test.each([
+		'Tuple<a System.Integer, b List<System.String>>',
+		'Tuple { a System.Integer, b List<System.String> }',
+		'Tuple{a System.Integer,b List<System.String>}',
+	])('tuple fields in %j', text => {
+		const type = parseCqlType(text);
 		expect(type?.name).toBe('Tuple');
 		expect(type?.fields?.get('a')).toStrictEqual({ name: 'System.Integer', args: [] });
 		expect(type?.fields?.get('b')?.name).toBe('List');
 	});
 
-	test.each(['', 'List<', 'List<System.Integer', 'List<System.Integer>>', 'Tuple<a>', '<x>'])(
-		'%j is unreadable',
-		text => {
-			expect(parseCqlType(text)).toBeUndefined();
-		}
-	);
+	test('the empty tuple, as Using CQL with FHIR spells it', () => {
+		expect(parseCqlType('Tuple{}')).toStrictEqual({
+			name: 'Tuple',
+			args: [],
+			fields: new Map(),
+		});
+		expect(parseCqlType('Tuple { }')?.fields?.size).toBe(0);
+	});
+
+	test('a braces tuple nested in a list', () => {
+		const type = parseCqlType('List<Tuple { a System.Integer }>');
+		expect(type?.args[0]?.fields?.get('a')?.name).toBe('System.Integer');
+	});
+
+	test.each([
+		'',
+		'List<',
+		'List<System.Integer',
+		'List<System.Integer>>',
+		'Tuple<a>',
+		'<x>',
+		'Tuple<>',
+		'Tuple{a System.Integer>',
+		'Tuple<a System.Integer}',
+		'Tuple { a }',
+	])('%j is unreadable', text => {
+		expect(parseCqlType(text)).toBeUndefined();
+	});
 });

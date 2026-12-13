@@ -73,17 +73,24 @@ function listLevelIsAmbiguous(entries: any[]): boolean {
 /**
  * The shape of a response's top level, from the `cqf-cqlType` of its `return` parameters
  * (issue #150). Every `return` declaring `List<T>` makes the result a list, even with one
- * element, and every one declaring another type makes it a single value. No declared type,
- * an unreadable one, or a mix of the two leaves the decision to the hint.
+ * element, and every one declaring another type makes it a single value. A `List<T>` declared
+ * on the first `return` alone applies to all of them, as in the list examples of Using CQL with
+ * FHIR, which put `cqf-cqlType` on the first entry only. No declared type, an unreadable one,
+ * or a mix of the two leaves the decision to the hint.
  */
 function topLevelShape(parameters: any[]): LevelShape {
 	const returns = parameters.filter((p: any) => p?.name === 'return');
 	if (returns.length === 0 || listLevelIsAmbiguous(returns)) return UNKNOWN_SHAPE;
 
-	const types = returns.map((p: any) => {
-		const declared = declaredCqlType(p);
-		return declared !== undefined ? parseCqlType(declared) : undefined;
-	});
+	const declared = returns.map((p: any) => declaredCqlType(p));
+	let types = declared.map(d => (d !== undefined ? parseCqlType(d) : undefined));
+	const firstOnly =
+		returns.length > 1 &&
+		declared.slice(1).every(d => d === undefined) &&
+		types[0] !== undefined;
+	if (firstOnly && listElementType(types[0]) !== undefined) {
+		types = types.map(() => types[0]);
+	}
 	if (types.some(t => t === undefined)) return UNKNOWN_SHAPE;
 
 	const elementTypes = types.map(t => listElementType(t));
