@@ -1,4 +1,5 @@
 import { BaseExtractor } from '../base-extractor.js';
+import { declaredDecimalPlaces, isNumericExtreme } from '../../shared/interval-utils.js';
 
 /** A string that is present and non-empty, or `undefined`. */
 function nonEmptyString(value: any): string | undefined {
@@ -41,12 +42,18 @@ export class QuantityIntervalExtractor extends BaseExtractor {
 		const low = boundaryQuantity(range.low);
 		const high = boundaryQuantity(range.high);
 
-		// See interval-utils for the boundary mapping: a boundary with no value is unknown (open null).
+		// See interval-utils for the boundary mapping. A boundary with no value is unknown (open
+		// null). A boundary at the Decimal minimum (low) or maximum (high), at its declared
+		// precision and whatever its unit, is a closed null.
+		const lowIsLimit =
+			low !== null && isNumericExtreme(low.value, 'Decimal', 'min', declaredDecimalPlaces(range.low));
+		const highIsLimit =
+			high !== null && isNumericExtreme(high.value, 'Decimal', 'max', declaredDecimalPlaces(range.high));
 		return {
 			lowClosed: low !== null,
-			low: low,
+			low: lowIsLimit ? null : low,
 			highClosed: high !== null,
-			high: high,
+			high: highIsLimit ? null : high,
 		};
 	}
 }

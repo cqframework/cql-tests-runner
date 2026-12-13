@@ -80,9 +80,10 @@ export function declaredCqlType(parameter: any): string | undefined {
  * - Period end: the period continues indefinitely, so a closed null boundary
  * - Period end with a `data-absent-reason` of `unknown`: an open null boundary
  * A closed null boundary other than Period end is represented by the minimum (low) or
- * maximum (high) value of the point type. CQL treats the two as the same point, so the
- * comparison (results-utils) equates a closed null boundary with a closed domain limit,
- * whichever side carries which form.
+ * maximum (high) value of the point type, at the boundary's precision (time-precision for
+ * Period boundaries, quantity-precision for Range boundaries). The extractors read such a
+ * boundary back as a closed null. CQL treats the two as the same point, so the comparison
+ * (results-utils) also equates a closed null with a closed limit in an expected value.
  */
 
 export const DATA_ABSENT_REASON_URL = 'http://hl7.org/fhir/StructureDefinition/data-absent-reason';
@@ -111,22 +112,104 @@ const NUMERIC_LIMITS: Record<IntervalPointType, { min: string; max: string }> = 
 };
 
 /**
- * Whether a numeric boundary value (a number, a BigInt, or a numeric string) is the minimum
- * or maximum of its CQL numeric type. A BigInt or integer string is compared exactly, but a
- * Long that arrived as a JSON number was rounded to a double by the parser, so a BigInt that
- * equals the limit as a double also counts. Decimals are compared as doubles (the Decimal
- * limits round to ±1e20).
+ * The minimum or maximum of a CQL numeric type as a literal. For Decimal it is taken at
+ * `decimalPlaces` (0 to 8; 8 when not given): the Decimal maximum at precision 2 is
+ * `99999999999999999999.99`.
  */
-export function isNumericExtreme(raw: any, pointType: IntervalPointType, which: 'min' | 'max'): boolean {
+function numericLimit(pointType: IntervalPointType, which: 'min' | 'max', decimalPlaces?: number): string {
 	const limit = NUMERIC_LIMITS[pointType][which];
+	if (pointType !== 'Decimal' || decimalPlaces === undefined) {
+		return limit;
+	}
+	const places = Math.max(0, Math.min(8, Math.trunc(decimalPlaces)));
+	const point = limit.indexOf('.');
+	return places === 0 ? limit.slice(0, point) : limit.slice(0, point + 1 + places);
+}
+
+/**
+ * A decimal string in canonical form (no leading integer zeros, no trailing fraction zeros,
+ * no sign on zero), so equal values compare equal as strings; `undefined` if not a decimal.
+ */
+function canonicalDecimal(text: string): string | undefined {
+	const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(text.trim());
+	if (match === null) return undefined;
+	const [, sign, int, fraction] = match;
+	const canonicalInt = int.replace(/^0+(?=\d)/, '');
+	const canonicalFraction = (fraction ?? '').replace(/0+$/, '');
+	const isZero = /^0$/.test(canonicalInt) && canonicalFraction === '';
+	const body = canonicalFraction === '' ? canonicalInt : `${canonicalInt}.${canonicalFraction}`;
+	return sign === '-' && !isZero ? `-${body}` : body;
+}
+
+/**
+ * Whether a numeric boundary value (a number, a BigInt, or a numeric string) is the minimum
+ * or maximum of its CQL numeric type, at `decimalPlaces` for a Decimal (see
+ * `declaredDecimalPlaces`).
+ *
+ * A string is compared exactly, as a decimal. A JSON number was already rounded to a double
+ * by the parser, so it is compared as a double: every Decimal limit rounds to ±1e20, so for a
+ * JSON number the precision cannot be told apart, and a Long limit rounds to ±2^63. A BigInt
+ * made from such a rounded number therefore also counts when it equals the limit as a double.
+ */
+export function isNumericExtreme(
+	raw: any,
+	pointType: IntervalPointType,
+	which: 'min' | 'max',
+	decimalPlaces?: number
+): boolean {
+	const limit = numericLimit(pointType, which, decimalPlaces);
 	if (typeof raw === 'bigint') {
 		return raw === BigInt(limit) || Number(raw) === Number(limit);
 	}
-	if (pointType === 'Long' && typeof raw === 'string' && /^[+-]?\d+$/.test(raw)) {
-		return BigInt(raw) === BigInt(limit);
+	if (typeof raw === 'string') {
+		const value = canonicalDecimal(raw);
+		return value !== undefined && value === canonicalDecimal(limit);
 	}
-	const value = typeof raw === 'string' ? Number(raw) : raw;
-	return typeof value === 'number' && value === Number(limit);
+	return typeof raw === 'number' && raw === Number(limit);
+}
+
+const PRECISION_URL = 'http://hl7.org/fhir/StructureDefinition/quantity-precision';
+
+function precisionExtension(extensions: any): number | undefined {
+	if (!Array.isArray(extensions)) {
+		return undefined;
+	}
+	const extension = extensions.find(
+		(e: any) => e !== null && typeof e === 'object' && e.url === PRECISION_URL
+	);
+	return extension !== undefined && typeof extension.valueInteger === 'number'
+		? extension.valueInteger
+		: undefined;
+}
+
+/**
+ * Decimal places declared for a Quantity boundary: the quantity-precision extension on the
+ * Quantity itself (as in the FHIR-56226 example) or on Quantity.value as a primitive
+ * extension, falling back to the digits of a string-encoded value.
+ */
+export function declaredDecimalPlaces(quantity: any): number | undefined {
+	if (quantity === null || typeof quantity !== 'object') {
+		return undefined;
+	}
+	const declared =
+		precisionExtension(quantity.extension) ??
+		precisionExtension(
+			quantity._value !== null && typeof quantity._value === 'object'
+				? quantity._value.extension
+				: undefined
+		);
+	if (declared !== undefined) {
+		return declared;
+	}
+
+	if (typeof quantity.value === 'string') {
+		const separator = quantity.value.indexOf('.');
+		if (separator >= 0) {
+			return quantity.value.length - separator - 1;
+		}
+	}
+
+	return undefined;
 }
 
 const NUMERIC_POINT_TYPE = /^(?:System\.)?(Integer|Long|Decimal)$/;

@@ -110,11 +110,6 @@ function shift(value: TemporalValue, delta: 1 | -1): TemporalValue | undefined {
 	return { ...value, parts };
 }
 
-/** The kind of a CQL temporal literal, or `undefined` when the string is not one. */
-export function temporalKind(literal: string): TemporalKind | undefined {
-	return parse(literal)?.kind;
-}
-
 /** The literal re-rendered in canonical form (milliseconds always three digits). */
 function canonical(literal: string): string {
 	const value = parse(literal);
@@ -141,31 +136,30 @@ export function temporalBoundariesEqualAcrossClosure(
 	return moved !== undefined && format(moved) === canonical(closedBoundary);
 }
 
-const SECONDS = (s: string) => `${s}(?:\\.\\d{1,3})?`;
-const OFFSET = '(?:Z|[+-]\\d{2}:\\d{2})?';
-const EXTREMES: Record<TemporalKind, Record<'min' | 'max', RegExp>> = {
-	Date: { min: /^@0001-01-01$/, max: /^@9999-12-31$/ },
-	DateTime: {
-		min: new RegExp(`^@0001-01-01T${SECONDS('00:00:00')}${OFFSET}$`),
-		max: new RegExp(`^@9999-12-31T${SECONDS('23:59:59')}${OFFSET}$`),
-	},
-	Time: {
-		min: new RegExp(`^@T${SECONDS('00:00:00')}$`),
-		max: new RegExp(`^@T${SECONDS('23:59:59')}$`),
-	},
-};
+const MIN_PARTS = [1, 1, 1, 0, 0, 0, 0];
+const MAX_PARTS = [9999, 12, 31, 23, 59, 59, 999];
 
 /**
- * Whether a formatted boundary is the minimum or maximum value of its CQL type: `@0001-01-01`
- * / `@9999-12-31` for Date, the same days at `00:00:00.000` / `23:59:59.999` for DateTime
- * (any offset), and `@T00:00:00.000` / `@T23:59:59.999` for Time. Milliseconds may be omitted,
- * since FHIR does not require them, but the fraction present must be all zeros (minimum) or
- * all nines (maximum).
+ * Whether a CQL temporal literal is the minimum or maximum value of its type at its own
+ * precision: every component it has is at the limit. So `@9999-12-31T23:59:59.999`,
+ * `@9999-12-31T23` and `@9999` are all DateTime or Date maximums, and `@T23:59` is the Time
+ * maximum at minute precision. The precision is whatever the literal carries; for a FHIR
+ * value that is set by its `time-precision` extension, which the extractors apply before
+ * formatting, otherwise by the components FHIR requires (seconds, for a dateTime with a
+ * time). Milliseconds are the three-digit value, so `.9` is 900 ms and not the maximum. The
+ * placeholder date of a Time and the offset of a DateTime are ignored.
  */
-export function isTemporalExtreme(literal: string, kind: TemporalKind, which: 'min' | 'max'): boolean {
-	if (!EXTREMES[kind][which].test(literal)) {
+export function isTemporalExtreme(literal: string, which: 'min' | 'max'): boolean {
+	const value = parse(literal);
+	if (value === undefined) {
 		return false;
 	}
-	const fraction = /\.(\d{1,3})/.exec(literal.slice(literal.indexOf('T')));
-	return fraction === null || /^(0+|9+)$/.test(fraction[1]) && (which === 'min') === fraction[1].startsWith('0');
+	const limit = which === 'min' ? MIN_PARTS : MAX_PARTS;
+	const first = value.kind === 'Time' ? 3 : 0;
+	for (let i = first; i <= value.precision; i++) {
+		if (value.parts[i] !== limit[i]) {
+			return false;
+		}
+	}
+	return true;
 }

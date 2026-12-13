@@ -10,6 +10,11 @@ import { ValueMap } from '../src/extractors/value-map.js';
  */
 const CQL_TYPE_URL = 'http://hl7.org/fhir/StructureDefinition/cqf-cqlType';
 const DATA_ABSENT_REASON_URL = 'http://hl7.org/fhir/StructureDefinition/data-absent-reason';
+const TIME_PRECISION_URL = 'http://hl7.org/fhir/StructureDefinition/time-precision';
+const QUANTITY_PRECISION_URL = 'http://hl7.org/fhir/StructureDefinition/quantity-precision';
+
+const timePrecision = (code: string) => ({ extension: [{ url: TIME_PRECISION_URL, valueCode: code }] });
+const quantityPrecision = (places: number) => [{ url: QUANTITY_PRECISION_URL, valueInteger: places }];
 
 let cvl: any;
 let extractor: ReturnType<typeof buildExtractor>;
@@ -453,5 +458,133 @@ describe('null boundaries', () => {
 				"Interval[1 'mg', null)"
 			)
 		).toBe(true);
+	});
+});
+
+describe('extractors read a closed minimum / maximum boundary as a closed null', () => {
+	const extract = (parameter: any) => extractor.extract(parameters({ name: 'return', ...parameter }));
+
+	it('converts the DateTime minimum start and maximum end', () => {
+		expect(
+			extract({
+				...cqlType('Interval<System.DateTime>'),
+				valuePeriod: { start: '0001-01-01T00:00:00.000Z', end: '9999-12-31T23:59:59.999+05:00' },
+			})
+		).toEqual({ lowClosed: true, low: null, highClosed: true, high: null });
+	});
+
+	it('converts the Date limits, at the precision the value carries', () => {
+		expect(
+			extract({
+				...cqlType('Interval<System.Date>'),
+				valuePeriod: { start: '0001-01-01T00:00:00+00:00', end: '9999-12' },
+			})
+		).toEqual({ lowClosed: true, low: null, highClosed: true, high: null });
+	});
+
+	it('converts the Time limits', () => {
+		expect(
+			extract({
+				...cqlType('Interval<System.Time>'),
+				valuePeriod: { start: '0001-01-01T00:00:00.000Z', end: '0001-01-01T23:59:59.999Z' },
+			})
+		).toEqual({ lowClosed: true, low: null, highClosed: true, high: null });
+	});
+
+	it('uses time-precision to find the limit at that precision', () => {
+		// FHIR pads to seconds; at hour precision 23:00:00 is the maximum hour.
+		expect(
+			extract({
+				...cqlType('Interval<System.DateTime>'),
+				valuePeriod: {
+					start: '2012-01-01T10:00:00Z',
+					end: '9999-12-31T23:00:00Z',
+					_end: timePrecision('h'),
+				},
+			})
+		).toMatchObject({ highClosed: true, high: null });
+		expect(
+			extract({
+				...cqlType('Interval<System.Time>'),
+				valuePeriod: {
+					start: '0001-01-01T10:00:00Z',
+					end: '0001-01-01T23:59:00Z',
+					_end: timePrecision('min'),
+				},
+			})
+		).toMatchObject({ highClosed: true, high: null });
+	});
+
+	it('does not convert the same value without time-precision, where it is not the limit', () => {
+		expect(
+			extract({
+				...cqlType('Interval<System.DateTime>'),
+				valuePeriod: { start: '2012-01-01T10:00:00Z', end: '9999-12-31T23:00:00Z' },
+			})
+		).toMatchObject({ highClosed: true, high: '@9999-12-31T23:00:00Z' });
+	});
+
+	it('does not convert values short of the limit', () => {
+		expect(
+			extract({
+				...cqlType('Interval<System.DateTime>'),
+				valuePeriod: { start: '0001-01-01T00:00:00.001Z', end: '9999-12-31T23:59:59.9Z' },
+			})
+		).toEqual({
+			lowClosed: true,
+			low: '@0001-01-01T00:00:00.001Z',
+			highClosed: true,
+			high: '@9999-12-31T23:59:59.9Z',
+		});
+	});
+
+	it('only converts the minimum on the low side and the maximum on the high side', () => {
+		expect(
+			extract({
+				...cqlType('Interval<System.Integer>'),
+				valueRange: { low: { value: 2147483647 }, high: { value: 2147483647 } },
+			})
+		).toEqual({ lowClosed: true, low: 2147483647, highClosed: true, high: null });
+	});
+
+	it('converts the Integer and Long limits', () => {
+		expect(
+			extract({
+				...cqlType('Interval<System.Integer>'),
+				valueRange: { low: { value: -2147483648 }, high: { value: 2147483647 } },
+			})
+		).toEqual({ lowClosed: true, low: null, highClosed: true, high: null });
+		expect(
+			extract({
+				...cqlType('Interval<System.Long>'),
+				valueRange: { low: { value: '-9223372036854775808' }, high: { value: '9223372036854775807' } },
+			})
+		).toEqual({ lowClosed: true, low: null, highClosed: true, high: null });
+	});
+
+	it('uses quantity-precision to find the Decimal limit at that precision', () => {
+		const range = (high: any) =>
+			extract({ ...cqlType('Interval<System.Decimal>'), valueRange: { low: { value: 1.5 }, high } });
+		expect(
+			range({ value: '99999999999999999999.99', extension: quantityPrecision(2) })
+		).toMatchObject({ highClosed: true, high: null });
+		// The digits of a string value are its precision when no extension says otherwise.
+		expect(range({ value: '99999999999999999999.99' })).toMatchObject({ high: null });
+		// At precision 8 the maximum is .99999999, so .99 is not it.
+		expect(
+			range({ value: '99999999999999999999.99', extension: quantityPrecision(8) })
+		).toMatchObject({ high: 99999999999999999999.99 });
+		expect(range({ value: '99999999999999999999.98' })).toMatchObject({ high: 99999999999999999999.98 });
+	});
+
+	it('converts a quantity boundary at the Decimal limit whatever its unit', () => {
+		expect(
+			extract({
+				valueRange: {
+					low: { value: '-99999999999999999999.9', code: 'mg', extension: quantityPrecision(1) },
+					high: { value: 10, code: 'mg' },
+				},
+			})
+		).toMatchObject({ lowClosed: true, low: null, high: { value: 10, unit: 'mg' } });
 	});
 });

@@ -6,11 +6,7 @@ import {
 	type IntervalMeta,
 	type IntervalPointType,
 } from './interval-utils.js';
-import {
-	isTemporalExtreme,
-	temporalBoundariesEqualAcrossClosure,
-	temporalKind,
-} from './temporal-utils.js';
+import { isTemporalExtreme, temporalBoundariesEqualAcrossClosure } from './temporal-utils.js';
 
 /** Numeric tolerance for scalar comparison (interval boundaries use half their step). */
 const EPSILON = 0.00000001;
@@ -333,16 +329,16 @@ function boundariesEqual(
 }
 
 /**
- * Whether a boundary is the minimum (low side) or maximum (high side) of its CQL type. The
- * point type comes from the Range's declared cqf-cqlType when the extractor recorded one;
+ * Whether a boundary is the minimum (low side) or maximum (high side) of its CQL type, at its
+ * own precision. The extractors already turn such a boundary in a result into a closed null;
+ * this catches an expected value that spells the limit out. The point type comes from the Range's declared cqf-cqlType when the extractor recorded one;
  * otherwise it is taken from the boundary: a temporal literal's own kind, Decimal for a
  * quantity, Long for a BigInt, and Integer or Decimal for a number by whether it is integral.
  */
 function isDomainLimit(boundary: any, side: 'low' | 'high', pointType?: IntervalPointType): boolean {
 	const which = side === 'low' ? 'min' : 'max';
 	if (typeof boundary === 'string') {
-		const kind = temporalKind(boundary);
-		return kind !== undefined && isTemporalExtreme(boundary, kind, which);
+		return isTemporalExtreme(boundary, which);
 	}
 	if (isQuantityBoundary(boundary)) {
 		return isNumericExtreme(boundary.value, 'Decimal', which);

@@ -1,5 +1,6 @@
 import { BaseExtractor } from '../base-extractor.js';
 import { declaredCqlType, isAbsentUnknown } from '../../shared/interval-utils.js';
+import { isTemporalExtreme } from '../../shared/temporal-utils.js';
 import {
 	applyDeclaredTimePrecision,
 	format_date,
@@ -66,12 +67,13 @@ export class DateTimeIntervalExtractor extends BaseExtractor {
 
 		// See interval-utils for the boundary mapping. A missing start is unknown (open null). A
 		// missing end continues indefinitely (closed null) unless `_end` carries data-absent-reason
-		// `unknown` (open null).
+		// `unknown` (open null). A boundary at the minimum (start) or maximum (end) of the point
+		// type, at its precision after time-precision is applied, is a closed null.
 		return {
 			lowClosed: low !== null,
-			low: low,
+			low: low !== null && isTemporalExtreme(low, 'min') ? null : low,
 			highClosed: !(high === null && isAbsentUnknown(period._end)),
-			high: high,
+			high: high !== null && isTemporalExtreme(high, 'max') ? null : high,
 		};
 	}
 }
