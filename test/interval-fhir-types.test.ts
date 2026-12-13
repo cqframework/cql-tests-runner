@@ -9,7 +9,7 @@ import { ValueMap } from '../src/extractors/value-map.js';
  * Interval<Date|DateTime|Time> as FHIR.Period.
  */
 const CQL_TYPE_URL = 'http://hl7.org/fhir/StructureDefinition/cqf-cqlType';
-const IS_OPEN_URL = 'http://hl7.org/fhir/StructureDefinition/cqf-isOpen';
+const DATA_ABSENT_REASON_URL = 'http://hl7.org/fhir/StructureDefinition/data-absent-reason';
 
 let cvl: any;
 let extractor: ReturnType<typeof buildExtractor>;
@@ -37,9 +37,10 @@ function cqlType(type: string) {
 	return { extension: [{ url: CQL_TYPE_URL, valueString: type }] };
 }
 
-/** The extension list marking a boundary open (`true`) or closed (`false`). */
-function isOpen(open: boolean) {
-	return [{ url: IS_OPEN_URL, valueBoolean: open }];
+/** Extracts and compares against the expected CQL literal. */
+function matches(parameter: any, expectedLiteral: string): boolean {
+	const { expected, actual } = extractFor(parameter, expectedLiteral);
+	return resultsEqual(expected, actual);
 }
 
 describe('Interval<Integer|Decimal> as FHIR.Range', () => {
@@ -156,7 +157,7 @@ describe('Interval<Date|DateTime|Time> as FHIR.Period', () => {
 	});
 });
 
-describe('Period boundaries without cqf-isOpen', () => {
+describe('Period boundaries', () => {
 	it('reads a boundary with a value as closed', () => {
 		const actual = extractor.extract(
 			parameters({ name: 'return', valuePeriod: { start: '2012-01-01', end: '2012-12-31' } })
@@ -186,7 +187,7 @@ describe('Period boundaries without cqf-isOpen', () => {
 	});
 });
 
-describe('Range boundaries without cqf-isOpen', () => {
+describe('Range boundaries', () => {
 	it('reads a boundary with a value as closed', () => {
 		const actual = extractor.extract(
 			parameters({
@@ -241,91 +242,216 @@ describe('Range boundaries without cqf-isOpen', () => {
 	});
 });
 
-describe('cqf-isOpen', () => {
-	it('makes a Period boundary with a value open', () => {
-		const { expected, actual } = extractFor(
-			{
+describe('open boundaries with a value, sent as successor / predecessor', () => {
+	it('equates an open Date high with its predecessor', () => {
+		const period = {
+			name: 'return',
+			...cqlType('Interval<System.Date>'),
+			valuePeriod: { start: '2012-01-01', end: '2012-12-31' },
+		};
+		expect(matches(period, 'Interval[@2012-01-01, @2013-01-01)')).toBe(true);
+		expect(matches(period, 'Interval[@2012-01-01, @2013-01-01]')).toBe(false);
+		expect(matches(period, 'Interval[@2012-01-01, @2012-12-31)')).toBe(false);
+	});
+
+	it('steps across month ends and leap days', () => {
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.Date>'),
+					valuePeriod: { start: '2012-01-01', end: '2012-02-29' },
+				},
+				'Interval[@2012-01-01, @2012-03-01)'
+			)
+		).toBe(true);
+	});
+
+	it('equates an open DateTime low with its successor at millisecond precision', () => {
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.DateTime>'),
+					valuePeriod: {
+						start: '2012-01-01T10:00:00.001+01:00',
+						end: '2012-01-01T12:00:00.000+01:00',
+					},
+				},
+				'Interval(@2012-01-01T10:00:00.000+01:00, @2012-01-01T12:00:00.000+01:00]'
+			)
+		).toBe(true);
+	});
+
+	it('equates an open Time high with its predecessor', () => {
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.Time>'),
+					valuePeriod: { start: '0001-01-01T10:00:00.000Z', end: '0001-01-01T10:59:59.999Z' },
+				},
+				'Interval[@T10:00:00.000, @T11:00:00.000)'
+			)
+		).toBe(true);
+	});
+
+	it('equates an open Integer high with its predecessor', () => {
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.Integer>'),
+					valueRange: { low: { value: 1 }, high: { value: 9 } },
+				},
+				'Interval[1, 10)'
+			)
+		).toBe(true);
+	});
+});
+
+describe('null boundaries', () => {
+	it('reads a Period end with data-absent-reason unknown as an open null', () => {
+		const actual = extractor.extract(
+			parameters({
 				name: 'return',
-				...cqlType('Interval<System.Date>'),
 				valuePeriod: {
-					start: '2012-01-01T00:00:00-07:00',
-					end: '2013-01-01T00:00:00-07:00',
-					_end: { extension: isOpen(true) },
-				},
-			},
-			'Interval[@2012-01-01, @2013-01-01)'
-		);
-		expect(actual).toMatchObject({ lowClosed: true, highClosed: false });
-		expect(resultsEqual(expected, actual)).toBe(true);
-	});
-
-	it('makes an absent Period end open (unknown) rather than continuing indefinitely', () => {
-		const actual = extractor.extract(
-			parameters({
-				name: 'return',
-				valuePeriod: { start: '2012-01-01', _end: { extension: isOpen(true) } },
-			})
-		);
-		expect(actual).toMatchObject({ highClosed: false, high: null });
-	});
-
-	it('makes an absent Period start closed when false', () => {
-		const actual = extractor.extract(
-			parameters({
-				name: 'return',
-				valuePeriod: { _start: { extension: isOpen(false) }, end: '2012-12-31' },
-			})
-		);
-		expect(actual).toMatchObject({ lowClosed: true, low: null });
-	});
-
-	it('makes a numeric Range boundary with a value open', () => {
-		const { expected, actual } = extractFor(
-			{
-				name: 'return',
-				...cqlType('Interval<System.Integer>'),
-				valueRange: { low: { value: 1 }, high: { value: 10, extension: isOpen(true) } },
-			},
-			'Interval[1, 10)'
-		);
-		expect(actual).toEqual({ lowClosed: true, low: 1, highClosed: false, high: 10 });
-		expect(resultsEqual(expected, actual)).toBe(true);
-	});
-
-	it('makes a quantity Range boundary with a value open', () => {
-		const { expected, actual } = extractFor(
-			{
-				name: 'return',
-				valueRange: {
-					low: { value: 1, code: 'mg', extension: isOpen(true) },
-					high: { value: 10, code: 'mg' },
-				},
-			},
-			"Interval(1 'mg', 10 'mg']"
-		);
-		expect(actual).toMatchObject({ lowClosed: false, highClosed: true });
-		expect(resultsEqual(expected, actual)).toBe(true);
-	});
-
-	it('makes an absent Range boundary closed when false', () => {
-		const actual = extractor.extract(
-			parameters({
-				name: 'return',
-				valueRange: { low: { extension: isOpen(false) }, high: { value: 10, code: 'mg' } },
-			})
-		);
-		expect(actual).toMatchObject({ lowClosed: true, low: null });
-	});
-
-	it('is ignored when its value is not a boolean', () => {
-		const actual = extractor.extract(
-			parameters({
-				name: 'return',
-				valueRange: {
-					low: { value: 1, code: 'mg', extension: [{ url: IS_OPEN_URL, valueString: 'true' }] },
+					start: '2012-01-01',
+					_end: { extension: [{ url: DATA_ABSENT_REASON_URL, valueCode: 'unknown' }] },
 				},
 			})
 		);
-		expect(actual).toMatchObject({ lowClosed: true });
+		expect(actual).toMatchObject({ lowClosed: true, highClosed: false, high: null });
+	});
+
+	it('equates a Period start at the DateTime minimum with a closed null', () => {
+		const parameter = {
+			name: 'return',
+			...cqlType('Interval<System.DateTime>'),
+			valuePeriod: { start: '0001-01-01T00:00:00.000Z', end: '2012-01-01T00:00:00.000Z' },
+		};
+		expect(matches(parameter, 'Interval[null, @2012-01-01T00:00:00.000Z]')).toBe(true);
+		expect(matches(parameter, 'Interval[@0001-01-01T00:00:00.000Z, @2012-01-01T00:00:00.000Z]')).toBe(true);
+		expect(matches(parameter, 'Interval(null, @2012-01-01T00:00:00.000Z]')).toBe(false);
+	});
+
+	it('equates the Date minimum with a closed null, even when it carries a time part', () => {
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.Date>'),
+					valuePeriod: { start: '0001-01-01T00:00:00+00:00', end: '2012-01-01T00:00:00+00:00' },
+				},
+				'Interval[null, @2012-01-01]'
+			)
+		).toBe(true);
+	});
+
+	it('equates an absent Period end with an expected maximum value', () => {
+		expect(
+			matches(
+				{ name: 'return', ...cqlType('Interval<System.Time>'), valuePeriod: { start: '0001-01-01T10:00:00.000Z' } },
+				'Interval[@T10:00:00.000, @T23:59:59.999]'
+			)
+		).toBe(true);
+	});
+
+	it('does not equate a value near the limit with a closed null', () => {
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.DateTime>'),
+					valuePeriod: { start: '0001-01-01T00:00:00.001Z', end: '2012-01-01T00:00:00.000Z' },
+				},
+				'Interval[null, @2012-01-01T00:00:00.000Z]'
+			)
+		).toBe(false);
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.Integer>'),
+					valueRange: { low: { value: -2147483647 }, high: { value: 5 } },
+				},
+				'Interval[null, 5]'
+			)
+		).toBe(false);
+	});
+
+	it('does not equate the maximum on the low side with a closed null', () => {
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.Integer>'),
+					valueRange: { low: { value: 2147483647 }, high: { value: 2147483647 } },
+				},
+				'Interval[null, null]'
+			)
+		).toBe(false);
+	});
+
+	it('equates Integer minimum and maximum with closed nulls', () => {
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.Integer>'),
+					valueRange: { low: { value: -2147483648 }, high: { value: 2147483647 } },
+				},
+				'Interval[null, null]'
+			)
+		).toBe(true);
+	});
+
+	it('equates the Long maximum, sent as a string or a rounded number, with a closed null', () => {
+		for (const value of ['9223372036854775807', 9223372036854775807]) {
+			expect(
+				matches(
+					{
+						name: 'return',
+						...cqlType('Interval<System.Long>'),
+						valueRange: { low: { value: '1' }, high: { value } },
+					},
+					'Interval[1L, null]'
+				)
+			).toBe(true);
+		}
+	});
+
+	it('equates the Decimal maximum with a closed null', () => {
+		expect(
+			matches(
+				{
+					name: 'return',
+					...cqlType('Interval<System.Decimal>'),
+					valueRange: { low: { value: 1.5 }, high: { value: 99999999999999999999.99999999 } },
+				},
+				'Interval[1.5, null]'
+			)
+		).toBe(true);
+	});
+
+	it('equates a quantity boundary at the Decimal minimum with a closed null, whatever its unit', () => {
+		const parameter = {
+			name: 'return',
+			valueRange: {
+				low: { value: -99999999999999999999.99999999, code: 'mg' },
+				high: { value: 10, code: 'mg' },
+			},
+		};
+		expect(matches(parameter, "Interval[null, 10 'mg']")).toBe(true);
+		expect(matches(parameter, "Interval(null, 10 'mg']")).toBe(false);
+	});
+
+	it('reads a missing Range boundary as an open null', () => {
+		expect(
+			matches(
+				{ name: 'return', valueRange: { low: { value: 1, code: 'mg' } } },
+				"Interval[1 'mg', null)"
+			)
+		).toBe(true);
 	});
 });

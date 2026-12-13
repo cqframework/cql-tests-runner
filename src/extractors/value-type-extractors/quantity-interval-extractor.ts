@@ -1,5 +1,4 @@
 import { BaseExtractor } from '../base-extractor.js';
-import { boundaryIsClosed } from '../../shared/interval-utils.js';
 
 /** A string that is present and non-empty, or `undefined`. */
 function nonEmptyString(value: any): string | undefined {
@@ -8,8 +7,7 @@ function nonEmptyString(value: any): string | undefined {
 
 /**
  * A Range boundary as the CQL Quantity shape CVL produces: `{value, unit}`, or `null` when
- * the boundary has no value (absent, not an object, or `value` missing or null). A boundary
- * with no value may still carry a cqf-isOpen extension, which the caller reads separately.
+ * the boundary has no value (absent, not an object, or `value` missing or null).
  *
  * The unit is taken from `Quantity.code`, the coded and comparable form. It falls back to
  * `Quantity.unit` when `code` is missing or empty, so a dimensioned boundary is not silently
@@ -43,11 +41,11 @@ export class QuantityIntervalExtractor extends BaseExtractor {
 		const low = boundaryQuantity(range.low);
 		const high = boundaryQuantity(range.high);
 
+		// See interval-utils for the boundary mapping: a boundary with no value is unknown (open null).
 		return {
-			// A Range boundary with no value is unknown (open); cqf-isOpen on low / high overrides.
-			lowClosed: boundaryIsClosed(range.low, low !== null, false),
+			lowClosed: low !== null,
 			low: low,
-			highClosed: boundaryIsClosed(range.high, high !== null, false),
+			highClosed: high !== null,
 			high: high,
 		};
 	}

@@ -1,5 +1,5 @@
 import { BaseExtractor } from '../base-extractor.js';
-import { boundaryIsClosed, declaredCqlType } from '../../shared/interval-utils.js';
+import { declaredCqlType, isAbsentUnknown } from '../../shared/interval-utils.js';
 import {
 	applyDeclaredTimePrecision,
 	format_date,
@@ -64,12 +64,13 @@ export class DateTimeIntervalExtractor extends BaseExtractor {
 				? format(applyDeclaredTimePrecision(period.end, period._end))
 				: null;
 
+		// See interval-utils for the boundary mapping. A missing start is unknown (open null). A
+		// missing end continues indefinitely (closed null) unless `_end` carries data-absent-reason
+		// `unknown` (open null).
 		return {
-			// A Period with no start has an unknown low boundary (open). One with no end continues
-			// indefinitely (closed). cqf-isOpen on `_start` / `_end` overrides either.
-			lowClosed: boundaryIsClosed(period._start, low !== null, false),
+			lowClosed: low !== null,
 			low: low,
-			highClosed: boundaryIsClosed(period._end, high !== null, true),
+			highClosed: !(high === null && isAbsentUnknown(period._end)),
 			high: high,
 		};
 	}

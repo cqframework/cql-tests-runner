@@ -2,8 +2,15 @@ import {
 	getIntervalMeta,
 	setIntervalMeta,
 	isIntervalShaped,
+	isNumericExtreme,
 	type IntervalMeta,
+	type IntervalPointType,
 } from './interval-utils.js';
+import {
+	isTemporalExtreme,
+	temporalBoundariesEqualAcrossClosure,
+	temporalKind,
+} from './temporal-utils.js';
 
 /** Numeric tolerance for scalar comparison (interval boundaries use half their step). */
 const EPSILON = 0.00000001;
@@ -140,16 +147,17 @@ function resultsEqualNormalized(expected: any, actual: any): boolean {
  * Compares two {lowClosed, low, highClosed, high} intervals, equating open and closed
  * forms of the same interval (FHIR-56226 / issue #85).
  *
- * An engine may mark an open `Range` boundary with the proposed `cqf-isOpen` extension, or
- * report `Interval[1.0, 1.4)` as the closed `[1.0, 1.3]` plus a `quantity-precision` extension
- * (precision 1), since FHIR `Range` has no way to express an open boundary itself. Expected
+ * FHIR `Range` and `Period` cannot express an open boundary that has a value, so an engine
+ * reports `Interval[1.0, 1.4)` as the closed `[1.0, 1.3]` plus a `quantity-precision` extension
+ * (precision 1), and `Interval[@2012-01-01, @2012-12-31)` as `[@2012-01-01, @2012-12-30]`. Expected
  * values parsed from the test suite may use either form. Both sides are therefore
  * normalized to closed boundaries by moving an open boundary one step inwards, and the
  * closed flags are consumed by that normalization rather than compared directly.
  *
- * Boundaries that are not numeric (date/time strings, non-numeric quantity values) fall
- * back to the pre-existing structural comparison: closed flags must match and the values
- * must be `resultsEqual`.
+ * Temporal boundaries (Date, DateTime and Time literals) are equated across open and closed
+ * by stepping the open one a unit of its own precision inwards. Other non-numeric boundaries
+ * fall back to the structural comparison: closed flags must match and the values must be
+ * `resultsEqual`.
  */
 export function intervalsEqual(expected: any, actual: any): boolean {
 	const meta = getIntervalMeta(actual);
@@ -161,7 +169,8 @@ export function intervalsEqual(expected: any, actual: any): boolean {
 			actual.low,
 			actual.lowClosed === true,
 			'low',
-			stepFor('low', meta)
+			stepFor('low', meta),
+			meta?.pointType
 		) &&
 		boundariesEqual(
 			expected.high,
@@ -169,7 +178,8 @@ export function intervalsEqual(expected: any, actual: any): boolean {
 			actual.high,
 			actual.highClosed === true,
 			'high',
-			stepFor('high', meta)
+			stepFor('high', meta),
+			meta?.pointType
 		)
 	);
 }
@@ -237,8 +247,18 @@ function boundariesEqual(
 	actualBoundary: any,
 	actualClosed: boolean,
 	side: 'low' | 'high',
-	step: number
+	step: number,
+	pointType?: IntervalPointType
 ): boolean {
+	// A closed null boundary is the minimum (low) or maximum (high) of the point type, which
+	// is how an engine has to send it in a Range, or a Period start. Equate the two forms.
+	const expectedIsNull = expectedBoundary === null || expectedBoundary === undefined;
+	const actualIsNull = actualBoundary === null || actualBoundary === undefined;
+	if (expectedIsNull !== actualIsNull) {
+		const other = expectedIsNull ? actualBoundary : expectedBoundary;
+		return expectedClosed && actualClosed && isDomainLimit(other, side, pointType);
+	}
+
 	const expectedValue = numericValueOf(expectedBoundary);
 	const actualValue = numericValueOf(actualBoundary);
 
@@ -253,6 +273,17 @@ function boundariesEqual(
 	// Non-numeric boundaries (date/time strings, coded values, ...) keep the pre-existing
 	// structural comparison; predecessor/successor logic for those is out of scope.
 	if (expectedValue === undefined || actualValue === undefined) {
+		// An open temporal boundary arrives from a FHIR Period as its closed successor or
+		// predecessor, so with exactly one side open, step that side inwards and compare.
+		if (
+			expectedClosed !== actualClosed &&
+			typeof expectedBoundary === 'string' &&
+			typeof actualBoundary === 'string'
+		) {
+			return expectedClosed
+				? temporalBoundariesEqualAcrossClosure(actualBoundary, expectedBoundary, side)
+				: temporalBoundariesEqualAcrossClosure(expectedBoundary, actualBoundary, side);
+		}
 		return expectedClosed === actualClosed && resultsEqual(expectedBoundary, actualBoundary);
 	}
 
@@ -299,6 +330,31 @@ function boundariesEqual(
 	// also the semantic rule: values closer than that are the same point at the effective
 	// precision, values a full step apart are adjacent points and therefore different.
 	return scalarsEqual(normalizedExpected, normalizedActual, step / 2);
+}
+
+/**
+ * Whether a boundary is the minimum (low side) or maximum (high side) of its CQL type. The
+ * point type comes from the Range's declared cqf-cqlType when the extractor recorded one;
+ * otherwise it is taken from the boundary: a temporal literal's own kind, Decimal for a
+ * quantity, Long for a BigInt, and Integer or Decimal for a number by whether it is integral.
+ */
+function isDomainLimit(boundary: any, side: 'low' | 'high', pointType?: IntervalPointType): boolean {
+	const which = side === 'low' ? 'min' : 'max';
+	if (typeof boundary === 'string') {
+		const kind = temporalKind(boundary);
+		return kind !== undefined && isTemporalExtreme(boundary, kind, which);
+	}
+	if (isQuantityBoundary(boundary)) {
+		return isNumericExtreme(boundary.value, 'Decimal', which);
+	}
+	if (typeof boundary === 'bigint') {
+		return isNumericExtreme(boundary, pointType ?? 'Long', which);
+	}
+	if (typeof boundary === 'number') {
+		const type = pointType ?? (Number.isInteger(boundary) ? 'Integer' : 'Decimal');
+		return isNumericExtreme(boundary, type, which);
+	}
+	return false;
 }
 
 function unitsEqual(expectedUnit: any, actualUnit: any): boolean {

@@ -70,38 +70,63 @@ export function declaredCqlType(parameter: any): string | undefined {
 		: undefined;
 }
 
-/**
- * Proposed extension marking a FHIR Period or Range boundary as open in CQL. It may appear
- * whether or not the boundary has a value: on the Period's `_start` / `_end` primitive
- * companion element, or on the Range's `low` / `high` Quantity. `valueBoolean: true` means
- * open and `false` means closed. Not yet defined in the CQL IG or the FHIR extensions pack.
+/*
+ * How FHIR Period and Range boundaries map onto CQL interval boundaries.
+ *
+ * Both FHIR types are inclusive and cannot express an open boundary that has a value, so an
+ * engine represents an open, non-null boundary by its successor (low) or predecessor (high);
+ * comparison equates the two forms. A missing boundary carries its FHIR meaning:
+ * - Range low / high, Period start: unknown, so an open null boundary
+ * - Period end: the period continues indefinitely, so a closed null boundary
+ * - Period end with a `data-absent-reason` of `unknown`: an open null boundary
+ * A closed null boundary other than Period end is represented by the minimum (low) or
+ * maximum (high) value of the point type. CQL treats the two as the same point, so the
+ * comparison (results-utils) equates a closed null boundary with a closed domain limit,
+ * whichever side carries which form.
  */
-export const IS_OPEN_URL = 'http://hl7.org/fhir/StructureDefinition/cqf-isOpen';
+
+export const DATA_ABSENT_REASON_URL = 'http://hl7.org/fhir/StructureDefinition/data-absent-reason';
+
+/** Whether a FHIR element carries a `data-absent-reason` extension with code `unknown`. */
+export function isAbsentUnknown(element: any): boolean {
+	return (
+		element !== null &&
+		typeof element === 'object' &&
+		Array.isArray(element.extension) &&
+		element.extension.some(
+			(e: any) =>
+				e !== null &&
+				typeof e === 'object' &&
+				e.url === DATA_ABSENT_REASON_URL &&
+				e.valueCode === 'unknown'
+		)
+	);
+}
+
+/** Minimum and maximum values of the CQL numeric types, as CQL literals. */
+const NUMERIC_LIMITS: Record<IntervalPointType, { min: string; max: string }> = {
+	Integer: { min: '-2147483648', max: '2147483647' },
+	Long: { min: '-9223372036854775808', max: '9223372036854775807' },
+	Decimal: { min: '-99999999999999999999.99999999', max: '99999999999999999999.99999999' },
+};
 
 /**
- * Whether a FHIR Period or Range boundary is closed in CQL.
- *
- * A `cqf-isOpen` extension on the boundary element decides it outright. Without one, a
- * boundary that has a value is closed. A boundary with no value takes its FHIR meaning,
- * which the caller passes as `absentIsClosed`:
- * - Period start: unknown, so open (`false`)
- * - Period end: the interval continues indefinitely, so closed (`true`)
- * - Range low / high: unknown, so open (`false`)
+ * Whether a numeric boundary value (a number, a BigInt, or a numeric string) is the minimum
+ * or maximum of its CQL numeric type. A BigInt or integer string is compared exactly, but a
+ * Long that arrived as a JSON number was rounded to a double by the parser, so a BigInt that
+ * equals the limit as a double also counts. Decimals are compared as doubles (the Decimal
+ * limits round to ±1e20).
  */
-export function boundaryIsClosed(
-	element: any,
-	hasValue: boolean,
-	absentIsClosed: boolean
-): boolean {
-	if (element !== null && typeof element === 'object' && Array.isArray(element.extension)) {
-		const extension = element.extension.find(
-			(e: any) => e !== null && typeof e === 'object' && e.url === IS_OPEN_URL
-		);
-		if (extension !== undefined && typeof extension.valueBoolean === 'boolean') {
-			return !extension.valueBoolean;
-		}
+export function isNumericExtreme(raw: any, pointType: IntervalPointType, which: 'min' | 'max'): boolean {
+	const limit = NUMERIC_LIMITS[pointType][which];
+	if (typeof raw === 'bigint') {
+		return raw === BigInt(limit) || Number(raw) === Number(limit);
 	}
-	return hasValue || absentIsClosed;
+	if (pointType === 'Long' && typeof raw === 'string' && /^[+-]?\d+$/.test(raw)) {
+		return BigInt(raw) === BigInt(limit);
+	}
+	const value = typeof raw === 'string' ? Number(raw) : raw;
+	return typeof value === 'number' && value === Number(limit);
 }
 
 const NUMERIC_POINT_TYPE = /^(?:System\.)?(Integer|Long|Decimal)$/;

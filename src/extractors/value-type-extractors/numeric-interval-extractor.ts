@@ -1,6 +1,5 @@
 import { BaseExtractor } from '../base-extractor.js';
 import {
-	boundaryIsClosed,
 	declaredCqlType,
 	numericIntervalPointTypeOf,
 	setIntervalMeta,
@@ -113,11 +112,11 @@ export class NumericIntervalExtractor extends BaseExtractor {
 		const low = lowQuantity !== undefined ? boundaryValue(lowQuantity, pointType) : null;
 		const high = highQuantity !== undefined ? boundaryValue(highQuantity, pointType) : null;
 
+		// See interval-utils for the boundary mapping: a boundary with no value is unknown (open null).
 		const result = {
-			// A Range boundary with no value is unknown (open); cqf-isOpen on low / high overrides.
-			lowClosed: boundaryIsClosed(lowQuantity, low !== null, false),
+			lowClosed: low !== null,
 			low: low,
-			highClosed: boundaryIsClosed(highQuantity, high !== null, false),
+			highClosed: high !== null,
 			high: high,
 		};
 
