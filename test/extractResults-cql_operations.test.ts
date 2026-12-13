@@ -603,7 +603,7 @@ test('period with Interval<System.Time> cqlType yields time literals', () => {
 						},
 					],
 					valuePeriod: {
-						start: '0001-01-01T00:00:00.000',
+						start: '0001-01-01T01:00:00.000',
 						end: '0001-01-01T23:59:59.599',
 					},
 				},
@@ -611,7 +611,7 @@ test('period with Interval<System.Time> cqlType yields time literals', () => {
 		})
 	).toStrictEqual({
 		lowClosed: true,
-		low: '@T00:00:00.000',
+		low: '@T01:00:00.000',
 		highClosed: true,
 		high: '@T23:59:59.599',
 	});
@@ -631,7 +631,7 @@ test('time interval cqlType matches without the System prefix and strips offsets
 						},
 					],
 					valuePeriod: {
-						start: '0001-01-01T00:00:00.000+00:00',
+						start: '0001-01-01T01:00:00.000+00:00',
 						end: '0001-01-01T23:59:59.599Z',
 					},
 				},
@@ -639,7 +639,7 @@ test('time interval cqlType matches without the System prefix and strips offsets
 		})
 	).toStrictEqual({
 		lowClosed: true,
-		low: '@T00:00:00.000',
+		low: '@T01:00:00.000',
 		highClosed: true,
 		high: '@T23:59:59.599',
 	});
@@ -804,7 +804,7 @@ test('singleton list of time intervals yields time-literal boundaries', () => {
 							},
 						],
 						valuePeriod: {
-							start: '0001-01-01T00:00:00.000+00:00',
+							start: '0001-01-01T01:00:00.000+00:00',
 							end: '0001-01-01T23:59:59.599Z',
 						},
 					},
@@ -815,7 +815,7 @@ test('singleton list of time intervals yields time-literal boundaries', () => {
 	).toStrictEqual([
 		{
 			lowClosed: true,
-			low: '@T00:00:00.000',
+			low: '@T01:00:00.000',
 			highClosed: true,
 			high: '@T23:59:59.599',
 		},

@@ -31,7 +31,7 @@ export function setQuickTestSetting(configData: any): boolean {
     return configValue as boolean;
   }
 
-  return true;
+  return false;
 }
 
 /**
@@ -50,7 +50,7 @@ export function createConfigFromData(configData: any): ConfigLoader {
   };
 
   config.Build = {
-      CqlFileVersion: process.env.CQL_FILE_VERSION || configData.Build?.CqlFileVersion || '1.0.000',
+      CqlFileVersion: process.env.CQL_FILE_VERSION || configData.Build?.CqlFileVersion || '1.0.0',
       CqlOutputPath: process.env.CQL_OUTPUT_PATH || configData.Build?.CqlOutputPath || './cql',
       CqlVersion: process.env.CQL_VERSION || configData.Build?.CqlVersion,
       testsRunDescription: process.env.TESTS_RUN_DESCRIPTION || configData.Build?.testsRunDescription || 'No configuration provided',
@@ -67,7 +67,8 @@ export function createConfigFromData(configData: any): ConfigLoader {
       if (env !== undefined) {
         try {
           const parsed = JSON.parse(env);
-          return Array.isArray(parsed) ? parsed : [];
+          if (Array.isArray(parsed)) return parsed;
+          console.warn('SKIP_LIST environment variable is not a JSON array. Falling back to SkipList in config file.');
         } catch {
           console.warn(
             'Failed to parse SKIP_LIST environment variable. Falling back to SkipList in config file.'
@@ -81,7 +82,8 @@ export function createConfigFromData(configData: any): ConfigLoader {
       if (env !== undefined) {
         try {
           const parsed = JSON.parse(env);
-          return Array.isArray(parsed) ? parsed : [];
+          if (Array.isArray(parsed)) return parsed;
+          console.warn('ONLY_LIST environment variable is not a JSON array. Falling back to OnlyList in config file.');
         } catch {
           console.warn(
             'Failed to parse ONLY_LIST environment variable. Falling back to OnlyList in config file.'

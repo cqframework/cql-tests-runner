@@ -1,6 +1,8 @@
 import type { Tests, Test, InternalTestResult, CapabilityKV } from '../models/test-types.js';
 import type { Parameters } from 'fhir/r4';
 import { TIMESTAMP_PARAMETER_NAME } from './evaluation-context.js';
+import { expectsError } from './invalid-utils.js';
+import type { ResultInvalidKind } from './invalid-utils.js';
 
 /**
  * The XML parser yields a bare object when an element declares exactly one <capability>
@@ -32,7 +34,7 @@ export class Result implements InternalTestResult {
 	testName: string;
 	testVersion?: string;
 	testVersionTo?: string;
-	invalid: 'false' | 'true' | 'semantic' | 'undefined';
+	invalid: ResultInvalidKind;
 	expression: string;
 	library?: string;
 	capability: CapabilityKV[] = [];
@@ -105,10 +107,10 @@ export class Result implements InternalTestResult {
 			} else {
 				this.expected = test.output as string;
 			}
-		} else if (this.invalid !== 'true' && this.invalid !== 'semantic') {
-			// No output is expected only when the expression is marked invalid ("true"
-			// for a run-time error, "semantic" for a translation error) — the test expects
-			// an error. Otherwise there is nothing to compare against, so skip.
+		} else if (!expectsError(this.invalid)) {
+			// No output is expected only when the expression is marked invalid — any of the four
+			// error kinds means the test expects the engine to fail. Otherwise there is nothing
+			// to compare against, so skip.
 			this.testStatus = 'skip';
 			this.skipMessage = 'No output specified';
 		}
@@ -214,6 +216,7 @@ function buildOperationParameters(
 	result: InternalTestResult,
 	cqlEndpoint: string,
 	libraryCanonical?: string
+	cqlFileVersion?: string
 ): Parameters {
 	let data: Parameters;
 
@@ -263,13 +266,20 @@ function buildOperationParameters(
 			],
 		};
 	} else if (cqlEndpoint === '$evaluate') {
+		if (!cqlFileVersion) {
+			throw new Error(
+				'The Library/$evaluate operation requires the configured Build.CqlFileVersion'
+			);
+		}
 		data = {
 			resourceType: 'Parameters',
 			parameter: [
 				{
 					name: 'url',
 					valueCanonical:
-						'https://hl7.org/fhir/uv/cql/Library/' + result.testsName + '|1.0.000',
+						// Version must match the `library ... version` literal build-cql stamps into
+						// the generated libraries, i.e. the configured Build.CqlFileVersion.
+						'https://hl7.org/fhir/uv/cql/Library/' + result.testsName + '|' + cqlFileVersion,
 				},
 				{
 					name: 'expression',
