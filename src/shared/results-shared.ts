@@ -1,5 +1,8 @@
 import type { Tests, Test, InternalTestResult, CapabilityKV } from '../models/test-types.js';
 import type { Parameters } from 'fhir/r4';
+import { TIMESTAMP_PARAMETER_NAME } from './evaluation-context.js';
+import { expectsError } from './invalid-utils.js';
+import type { ResultInvalidKind } from './invalid-utils.js';
 
 /**
  * The XML parser yields a bare object when an element declares exactly one <capability>
@@ -31,10 +34,13 @@ export class Result implements InternalTestResult {
 	testName: string;
 	testVersion?: string;
 	testVersionTo?: string;
-	invalid: 'false' | 'true' | 'semantic' | 'undefined';
+	invalid: ResultInvalidKind;
 	expression: string;
 	library?: string;
 	capability: CapabilityKV[] = [];
+	evaluationDateTime?: string;
+	evaluationTimezoneOffset?: string;
+	evaluationTimestamp?: string;
 
 	constructor(
 		testsName: string,
@@ -47,6 +53,8 @@ export class Result implements InternalTestResult {
 		this.testName = test.name;
 		this.testVersion = test.version;
 		this.testVersionTo = test.versionTo;
+		this.evaluationDateTime = test.evaluationDateTime;
+		this.evaluationTimezoneOffset = test.evaluationTimezoneOffset;
 
 		if (test.library !== undefined) {
 			// Library-style test: the whole CQL library is sent to Library/$evaluate as an inline
@@ -99,10 +107,10 @@ export class Result implements InternalTestResult {
 			} else {
 				this.expected = test.output as string;
 			}
-		} else if (this.invalid !== 'true' && this.invalid !== 'semantic') {
-			// No output is expected only when the expression is marked invalid ("true"
-			// for a run-time error, "semantic" for a translation error) — the test expects
-			// an error. Otherwise there is nothing to compare against, so skip.
+		} else if (!expectsError(this.invalid)) {
+			// No output is expected only when the expression is marked invalid — any of the four
+			// error kinds means the test expects the engine to fail. Otherwise there is nothing
+			// to compare against, so skip.
 			this.testStatus = 'skip';
 			this.skipMessage = 'No output specified';
 		}
@@ -186,10 +194,30 @@ export function responseIndicatesError(status: number | undefined, responseBody:
 	return false;
 }
 
+/**
+ * Builds the operation's input Parameters. `timestamp`, when given, is sent as the evaluation
+ * request timestamp (the `timestamp` input of $cql and Library/$evaluate in Using CQL With FHIR);
+ * a server that does not define the parameter ignores it.
+ */
 export function generateParametersResource(
 	result: InternalTestResult,
 	cqlEndpoint: string,
-	libraryCanonical?: string
+	libraryCanonical?: string,
+	cqlFileVersion?: string,
+	timestamp?: string
+): Parameters {
+	const data = buildOperationParameters(result, cqlEndpoint, libraryCanonical, cqlFileVersion);
+	if (timestamp !== undefined) {
+		data.parameter!.push({ name: TIMESTAMP_PARAMETER_NAME, valueDateTime: timestamp });
+	}
+	return data;
+}
+
+function buildOperationParameters(
+	result: InternalTestResult,
+	cqlEndpoint: string,
+	libraryCanonical?: string,
+	cqlFileVersion?: string
 ): Parameters {
 	let data: Parameters;
 
@@ -239,13 +267,20 @@ export function generateParametersResource(
 			],
 		};
 	} else if (cqlEndpoint === '$evaluate') {
+		if (!cqlFileVersion) {
+			throw new Error(
+				'The Library/$evaluate operation requires the configured Build.CqlFileVersion'
+			);
+		}
 		data = {
 			resourceType: 'Parameters',
 			parameter: [
 				{
 					name: 'url',
 					valueCanonical:
-						'https://hl7.org/fhir/uv/cql/Library/' + result.testsName + '|1.0.000',
+						// Version must match the `library ... version` literal build-cql stamps into
+						// the generated libraries, i.e. the configured Build.CqlFileVersion.
+						'https://hl7.org/fhir/uv/cql/Library/' + result.testsName + '|' + cqlFileVersion,
 				},
 				{
 					name: 'expression',

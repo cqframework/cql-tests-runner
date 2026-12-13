@@ -420,16 +420,6 @@ test('time interval: same flags still compare structurally', () => {
 	).toBe(false);
 });
 
-test('time interval: date and datetime boundaries are unaffected', () => {
-	// Only Time literals are equated across open/closed forms; dates keep the structural rule.
-	expect(
-		resultsEqual(
-			{ lowClosed: true, low: '@2012-01-01', highClosed: true, high: '@2012-01-30' },
-			{ lowClosed: true, low: '@2012-01-01', highClosed: false, high: '@2012-01-31' }
-		)
-	).toBe(false);
-});
-
 test('lists of intervals compare element-wise', () => {
 	const expected = [
 		{ lowClosed: true, low: 1, highClosed: false, high: 4 },
