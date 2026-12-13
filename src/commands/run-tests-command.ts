@@ -61,7 +61,8 @@ export class RunCommand {
 					if (env !== undefined) {
 						try {
 							const parsed = JSON.parse(env);
-							return Array.isArray(parsed) ? parsed : [];
+							if (Array.isArray(parsed)) return parsed;
+							console.warn('SKIP_LIST environment variable is not a JSON array. Falling back to SkipList in config file.');
 						} catch {
 							console.warn(
 								'Failed to parse SKIP_LIST environment variable. Falling back to SkipList in config file.'
@@ -75,7 +76,8 @@ export class RunCommand {
 					if (env !== undefined) {
 						try {
 							const parsed = JSON.parse(env);
-							return Array.isArray(parsed) ? parsed : [];
+							if (Array.isArray(parsed)) return parsed;
+							console.warn('ONLY_LIST environment variable is not a JSON array. Falling back to OnlyList in config file.');
 						} catch {
 							console.warn(
 								'Failed to parse ONLY_LIST environment variable. Falling back to OnlyList in config file.'
