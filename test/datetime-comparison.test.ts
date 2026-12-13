@@ -133,6 +133,29 @@ describe('resultsEqual with an evaluation offset', () => {
 		).toBe(true);
 	});
 
+	it('applies to an open boundary that arrives as its closed predecessor or successor', () => {
+		// A FHIR Period cannot be open, so `Interval[a, b)` arrives with `b`'s predecessor.
+		const expected = {
+			lowClosed: false,
+			low: '@2016-04-30T23:59:59.999',
+			highClosed: false,
+			high: '@2016-05-02T00:00:00.000',
+		};
+		const actual = {
+			lowClosed: true,
+			low: '@2016-05-01T00:00:00.000-06:00',
+			highClosed: true,
+			high: '@2016-05-01T23:59:59.999-06:00',
+		};
+		expect(resultsEqual(expected, actual, options)).toBe(true);
+		// Without the evaluation offset the offset-less side cannot be placed.
+		expect(resultsEqual(expected, actual)).toBe(false);
+		// The step is still exact: one millisecond off is a different boundary.
+		expect(
+			resultsEqual(expected, { ...actual, high: '@2016-05-01T23:59:59.998-06:00' }, options)
+		).toBe(false);
+	});
+
 	it('changes nothing without the option', () => {
 		expect(resultsEqual('@2005-05-10T10:20:30', '@2005-05-10T10:20:30-06:00')).toBe(false);
 		expect(resultsEqual('abc', 'abd', options)).toBe(false);

@@ -7,7 +7,11 @@ import {
 	type IntervalPointType,
 } from './interval-utils.js';
 import { dateTimeLiteralsEqual } from './datetime-comparison.js';
-import { isTemporalExtreme, temporalBoundariesEqualAcrossClosure } from './temporal-utils.js';
+import {
+	isTemporalExtreme,
+	stepTemporalBoundaryInwards,
+	temporalBoundariesEqualAcrossClosure,
+} from './temporal-utils.js';
 
 /** Context a comparison needs beyond the two values. */
 export interface ComparisonOptions {
@@ -311,9 +315,19 @@ function boundariesEqual(
 			typeof expectedBoundary === 'string' &&
 			typeof actualBoundary === 'string'
 		) {
-			return expectedClosed
-				? temporalBoundariesEqualAcrossClosure(actualBoundary, expectedBoundary, side)
-				: temporalBoundariesEqualAcrossClosure(expectedBoundary, actualBoundary, side);
+			const [open, closed] = expectedClosed
+				? [actualBoundary, expectedBoundary]
+				: [expectedBoundary, actualBoundary];
+			if (temporalBoundariesEqualAcrossClosure(open, closed, side)) {
+				return true;
+			}
+			// A DateTime boundary is compared as resultsEqual compares DateTimes: as an instant,
+			// reading a side without an offset at the evaluation offset.
+			const moved = stepTemporalBoundaryInwards(open, side);
+			return (
+				moved !== undefined &&
+				dateTimeLiteralsEqual(moved, closed, options.evaluationOffsetMinutes) === true
+			);
 		}
 		return (
 			expectedClosed === actualClosed &&
