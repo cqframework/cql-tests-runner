@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { OnlySelection, SkipSelection } from '../src/conf/test-selection.js';
 import { CQLEngine } from '../src/cql-engine/cql-engine.js';
 import { buildExtractor } from '../src/server/extractor-builder.js';
 import { dateTimeLiteralsEqual } from '../src/shared/datetime-comparison.js';
@@ -256,8 +257,8 @@ describe('runTest against a server that ignores the requested offset', () => {
 			cvl: { parse: (text: string) => text },
 			tests: [],
 			resultExtractor: buildExtractor(),
-			skipMap: new Map(),
-			onlySet: new Set(),
+			skip: new SkipSelection([]),
+			only: new OnlySelection([]),
 			runInstant: new Date('2026-10-01T17:00:00.000Z'),
 		};
 	}

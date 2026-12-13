@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { OnlySelection, SkipSelection } from '../src/conf/test-selection.js';
 import { ResultsValidator } from '../src/conf/results-validator.js';
 import { CQLEngine } from '../src/cql-engine/cql-engine.js';
 import {
@@ -156,8 +157,8 @@ function contextFor(fetchImpl: (...args: any[]) => any): ExecutionContext {
 		cvl: { parse: (text: string) => (text === 'true' ? true : text) },
 		tests: [],
 		resultExtractor: { extract: () => true } as any,
-		skipMap: new Map(),
-		onlySet: new Set(),
+		skip: new SkipSelection([]),
+		only: new OnlySelection([]),
 		runInstant: RUN_INSTANT,
 	};
 }

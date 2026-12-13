@@ -125,8 +125,8 @@ are gated. What a `CapabilityStatement` *does* declare is which operations a ser
 | Setting | Required | Default | What it does |
 | --- | --- | --- | --- |
 | `ResultsPath` | yes | `./results` | Directory the results JSON is written to. The CLI output argument takes precedence. |
-| `SkipList` | yes | `[]` | Tests to skip, each `{ testsName, groupName, testName, reason }`. Skipped tests appear in the results with status `skip` and the given reason. See below. |
-| `OnlyList` | no | `[]` | If non-empty, only these tests run and all others are skipped, each `{ testsName, groupName, testName }`. See below. |
+| `SkipList` | yes | `[]` | Tests to skip, each `{ testsName, groupName?, testName?, reason }`. An entry can name a whole test file, a group or a single test. Skipped tests appear in the results with status `skip` and the given reason. See below. |
+| `OnlyList` | no | `[]` | If non-empty, only these tests run and all others are skipped, each `{ testsName, groupName?, testName? }`. An entry can name a whole test file, a group or a single test. See below. |
 
 `Debug` — development aids.
 
@@ -134,7 +134,7 @@ are gated. What a `CapabilityStatement` *does* declare is which operations a ser
 | --- | --- | --- | --- |
 | `QuickTest` | yes | `false` | Smoke-test mode. When `true`, loading stops after the **first group of the first test file**, so only a handful of tests run. Use it to check connectivity to a server, not to assess conformance. Equivalent to the `--quick` CLI flag. |
 
-To skip tests, add entries to the `SkipList` with the corresponding `testsName`, `groupName`, `testName`, and `reason`.
+To skip tests, add entries to the `SkipList` with a `testsName` and a `reason`. An entry with only `testsName` skips the whole test file; add `groupName` to skip one group, and `testName` as well to skip one test. When more than one entry matches a test, the most specific one's `reason` is reported.
 
 ```jsonc
 {
@@ -149,6 +149,15 @@ To skip tests, add entries to the `SkipList` with the corresponding `testsName`,
         "testName": "RolledOutIntervals",
         "reason": "CQLtoELM - Could not resolve identifier MedicationRequestIntervals in the current library"
       },
+      {
+        "testsName": "CqlTypesTest",
+        "reason": "Skips every test in the file"
+      },
+      {
+        "testsName": "CqlListOperatorsTest",
+        "groupName": "ProperContains",
+        "reason": "Skips every test in the group"
+      },
       // add more tests to skip as necessary...
     ]
   },
@@ -156,7 +165,7 @@ To skip tests, add entries to the `SkipList` with the corresponding `testsName`,
 }
 ```
 
-To run only a specified set of tests (and skip all others), add entries to the `OnlyList` with the corresponding `testsName`, `groupName`, and `testName`.
+To run only a specified set of tests (and skip all others), add entries to the `OnlyList`. As with the `SkipList`, `testsName` alone selects a whole file, adding `groupName` selects a group, and adding `testName` selects one test.
 
 ```jsonc
 {
