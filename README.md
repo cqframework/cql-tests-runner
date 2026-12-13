@@ -200,12 +200,13 @@ At the start of each run the runner checks whether the server acts on each mecha
 
 #### How DateTime results are compared
 
-Two DateTimes are equal when, at the same precision, they denote the same instant. So `@2005-05-10T10:20:30Z` equals `@2005-05-10T10:20:30+00:00`, and `@2005-05-10T16:20:30Z` equals `@2005-05-10T10:20:30-06:00`. Values at different precisions are never equal.
+Two DateTimes are equal when they have the same precision, the same offset and the same wall-clock time. `Z` and `+00:00` are the same offset, so `@2005-05-10T10:20:30Z` equals `@2005-05-10T10:20:30+00:00`. The offset is part of the value an engine returns, so `@2005-05-10T16:20:30Z` does not equal `@2005-05-10T10:20:30-06:00`, even though they are the same instant. Values at different precisions are never equal.
 
 A DateTime written without an offset, as most expected outputs are, is read at the offset the evaluation actually ran at:
 
 - If the server honours the timestamp or the `Timezone` header, that is the test's requested offset (UTC by default).
-- If it honours neither, it is the server's own offset, which the start-of-run check observes and records as `evaluationRequest.serverTimezoneOffset`. The engine evaluated in that offset, so the expected value is judged against the evaluation that produced the result.
+- If it honours neither, a test that sets no timing of its own is compared at the server's own offset, which the start-of-run check observes and records as `evaluationRequest.serverTimezoneOffset`. The runner chose UTC for that test, and the engine evaluated in its own offset instead, so the expected value is judged against the evaluation that produced the result.
+- A test that sets `evaluationDateTime` or `evaluationTimezoneOffset` is always compared at the offset it asked for. If the server ignored it, the test fails.
 
 A result carrying the `time-hasOffset` extension set to `false` ([Using CQL With FHIR](https://build.fhir.org/ig/HL7/cql-ig/)) is treated as having no offset: FHIR requires an offset on a `dateTime` with a time, so the extension marks it as an artifact of the representation.
 

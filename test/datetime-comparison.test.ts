@@ -44,13 +44,18 @@ describe('dateTimeLiteralsEqual', () => {
 		expect(dateTimeLiteralsEqual('@2005-05-10T10:20:30', '@2005-05-10T10:20:30')).toBe(true);
 	});
 
-	it('equates the same instant written at different offsets', () => {
+	it('does not equate the same instant written at different offsets', () => {
+		// Value equality: the offset is part of the value an engine returns.
 		expect(dateTimeLiteralsEqual('@2005-05-10T16:20:30Z', '@2005-05-10T10:20:30-06:00')).toBe(
-			true
+			false
 		);
 		expect(dateTimeLiteralsEqual('@2005-05-10T10:20:30+05:30', '@2005-05-10T04:50:30Z')).toBe(
-			true
+			false
 		);
+		// An offset-less side takes the evaluation offset, so it equals only that offset.
+		expect(
+			dateTimeLiteralsEqual('@2005-05-10T16:20:30', '@2005-05-10T10:20:30-06:00', 0)
+		).toBe(false);
 	});
 
 	it('keeps different instants and different precisions unequal', () => {
@@ -68,10 +73,6 @@ describe('dateTimeLiteralsEqual', () => {
 		expect(
 			dateTimeLiteralsEqual('@0001-01-01T00:00:00.000', '@0001-01-01T00:00:00.000-06:00', MDT)
 		).toBe(true);
-		// The offset can carry the instant across a year boundary near the minimum.
-		expect(dateTimeLiteralsEqual('@0001-01-01T05:00:00Z', '@0000-12-31T23:00:00-06:00')).toBe(
-			true
-		);
 	});
 
 	it('compares fractions to the millisecond', () => {
@@ -224,6 +225,10 @@ describe('effectiveEvaluationOffsetMinutes', () => {
 		expect(effectiveEvaluationOffsetMinutes(support(null), 330)).toBe(330);
 		expect(effectiveEvaluationOffsetMinutes(undefined, 0)).toBe(0);
 	});
+
+	it('uses the requested offset for a test that sets its own timing', () => {
+		expect(effectiveEvaluationOffsetMinutes(support('-06:00'), 330, true)).toBe(330);
+	});
 });
 
 describe('runTest against a server that ignores the requested offset', () => {
@@ -272,5 +277,25 @@ describe('runTest against a server that ignores the requested offset', () => {
 	it('fails when the offset the evaluation ran at is unknown', async () => {
 		const result = await runTest(test(), context(null));
 		expect(result.testStatus).toBe('fail');
+	});
+
+	it('fails a test that asked for an offset the server ignored', async () => {
+		const result = new Result('Suite', 'Group', {
+			name: 'DateTimeAdd5Seconds',
+			expression: '@2005-05-10T10:20:25 + 5 seconds',
+			output: '@2005-05-10T10:20:30',
+			evaluationTimezoneOffset: '-06:00',
+		});
+		// Asked for -06:00 and the server is at -06:00, so the value matches.
+		expect((await runTest(result, context('-06:00'))).testStatus).toBe('pass');
+
+		const asksForUtc = new Result('Suite', 'Group', {
+			name: 'DateTimeAdd5Seconds',
+			expression: '@2005-05-10T10:20:25 + 5 seconds',
+			output: '@2005-05-10T10:20:30',
+			evaluationTimezoneOffset: 'Z',
+		});
+		// Asked for UTC, but the server evaluated at its own -06:00.
+		expect((await runTest(asksForUtc, context('-06:00'))).testStatus).toBe('fail');
 	});
 });

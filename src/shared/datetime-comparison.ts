@@ -5,9 +5,15 @@
  * A DateTime always has a timezone offset during evaluation: one written without an offset takes
  * the offset of the evaluation request ("If no timezone offset is specified, the timezone offset of
  * the evaluation request timestamp is used"). Comparison follows from that. A side written without
- * an offset is read at the evaluation offset, and two DateTimes are equal when, at the same
- * precision, they denote the same instant. So `@2005-05-10T10:20:30` equals an engine's
- * `@2005-05-10T10:20:30-06:00` when the request was evaluated at -06:00, and `Z` equals `+00:00`.
+ * an offset is read at the evaluation offset, and two DateTimes are equal when they have the same
+ * precision, the same offset and the same wall-clock time. So `@2005-05-10T10:20:30` equals an
+ * engine's `@2005-05-10T10:20:30-06:00` when the request was evaluated at -06:00, and `Z` equals
+ * `+00:00`, which is the same offset.
+ *
+ * This is value equality, not CQL's `=`, which compares instants. A test's output checks the value
+ * the engine returned, and the offset is part of that value, so `@2005-05-10T16:20:30Z` does not
+ * equal `@2005-05-10T10:20:30-06:00`: an engine that returns one where the test expects the other
+ * has changed the offset.
  *
  * Only DateTimes with at least an hour are handled. Dates and date-precision DateTimes carry no
  * offset, and Times cannot have one, so those keep plain comparison.
@@ -20,7 +26,7 @@ const DATE_TIME_LITERAL =
 interface ParsedDateTime {
 	/** Components present: 4 = hour, 5 = minute, 6 = second, 7 = millisecond. */
 	precision: number;
-	/** Milliseconds since the epoch of the wall-clock value, read as if it were UTC. */
+	/** The wall-clock value as milliseconds since the epoch, read as if it were UTC. */
 	wallClock: number;
 	/** Minutes east of UTC, or undefined when the literal has no offset. */
 	offsetMinutes: number | undefined;
@@ -82,5 +88,6 @@ export function dateTimeLiteralsEqual(
 		);
 	}
 
-	return e.wallClock - eOffset * 60_000 === a.wallClock - aOffset * 60_000;
+	// The same offset (so `Z` and `+00:00` agree) and the same wall-clock time.
+	return eOffset === aOffset && e.wallClock === a.wallClock;
 }

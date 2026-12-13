@@ -233,7 +233,7 @@
 				"testsName": "CqlStringOperatorsTest",
 				"groupName": "toString tests",
 				"testName": "DateTimeToString2",
-				"reason": "Test Runner Not Detecting Equal DateTimes (Offset vs No Offset): https://github.com/cqframework/cql-tests-runner/issues/84"
+				"reason": "Invalid Test: Expects a string without an offset from a DateTime that has one: https://github.com/cqframework/cql-tests/issues/73"
 			},
 			{
 				"testsName": "CqlStringOperatorsTest",

@@ -274,10 +274,12 @@ export async function runTest(
 			result.testStatus = erroredOut ? 'pass' : 'fail';
 		} else if (!erroredOut) {
 			// A DateTime the test writes without an offset is read at the offset the evaluation
-			// actually ran at: the requested one, or the server's own if it ignores the request.
+			// ran at: the requested one, or, for a test that sets no timing of its own, the
+			// server's own offset if the server ignores the request.
 			const evaluationOffsetMinutes = effectiveEvaluationOffsetMinutes(
 				cqlEngine.evaluationRequestSupport,
-				timing.offsetMinutes
+				timing.offsetMinutes,
+				result.evaluationDateTime !== undefined || result.evaluationTimezoneOffset !== undefined
 			);
 			result.testStatus = resultsEqual(parsedExpected, result.actual, { evaluationOffsetMinutes })
 				? 'pass'

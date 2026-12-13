@@ -124,14 +124,21 @@ export async function probeEvaluationRequestSupport(
 }
 
 /**
- * The offset a test's evaluation actually ran at: the one requested, unless the server is known to
- * ignore requested offsets, in which case its own. Used to read expected DateTimes written without
- * an offset, so a result is judged against the evaluation that produced it.
+ * The offset a test is compared at, used to read expected DateTimes written without an offset.
+ *
+ * For a test that sets no timing of its own, the runner chose UTC on its behalf. If the server is
+ * known to ignore requested offsets, the evaluation ran at the server's own offset, so the result is
+ * judged against that. A test that sets `evaluationDateTime` or `evaluationTimezoneOffset` is
+ * always compared at the offset it asked for: if the server ignored it, the test should not pass.
  */
 export function effectiveEvaluationOffsetMinutes(
 	support: EvaluationRequestSupport | undefined,
-	requestedOffsetMinutes: number
+	requestedOffsetMinutes: number,
+	testSetsTiming = false
 ): number {
+	if (testSetsTiming) {
+		return requestedOffsetMinutes;
+	}
 	const serverOffset =
 		support?.serverTimezoneOffset != null
 			? parseTimezoneOffset(support.serverTimezoneOffset)
