@@ -203,9 +203,10 @@ export function generateParametersResource(
 	result: InternalTestResult,
 	cqlEndpoint: string,
 	libraryCanonical?: string,
+	cqlFileVersion?: string,
 	timestamp?: string
 ): Parameters {
-	const data = buildOperationParameters(result, cqlEndpoint, libraryCanonical);
+	const data = buildOperationParameters(result, cqlEndpoint, libraryCanonical, cqlFileVersion);
 	if (timestamp !== undefined) {
 		data.parameter!.push({ name: TIMESTAMP_PARAMETER_NAME, valueDateTime: timestamp });
 	}
@@ -215,7 +216,7 @@ export function generateParametersResource(
 function buildOperationParameters(
 	result: InternalTestResult,
 	cqlEndpoint: string,
-	libraryCanonical?: string
+	libraryCanonical?: string,
 	cqlFileVersion?: string
 ): Parameters {
 	let data: Parameters;

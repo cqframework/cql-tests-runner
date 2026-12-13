@@ -232,8 +232,8 @@ export async function runTest(
 			result,
 			config.FhirServer.CqlOperation,
 			publishedLibrary?.canonical,
+			config.Build.CqlFileVersion,
 			timing.timestamp
-			config.Build.CqlFileVersion
 		);
 
 		// The timestamp goes both as the operation's `timestamp` input and as the client-timezone
