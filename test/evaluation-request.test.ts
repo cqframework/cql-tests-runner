@@ -116,10 +116,10 @@ describe('generateParametersResource', () => {
 		const timestamp = '2026-09-28T17:30:00.123Z';
 		const expected = { name: 'timestamp', valueDateTime: timestamp };
 		expect(
-			generateParametersResource(result, '$cql', undefined, timestamp).parameter
+			generateParametersResource(result, '$cql', undefined, undefined, timestamp).parameter
 		).toContainEqual(expected);
 		expect(
-			generateParametersResource(result, '$evaluate', undefined, timestamp).parameter
+			generateParametersResource(result, '$evaluate', undefined, '1.0.0', timestamp).parameter
 		).toContainEqual(expected);
 
 		const libraryResult = new Result('Suite', 'Group', {
@@ -132,6 +132,7 @@ describe('generateParametersResource', () => {
 				libraryResult,
 				'$evaluate',
 				'http://example.org/Library/L',
+				undefined,
 				timestamp
 			).parameter
 		).toContainEqual(expected);
@@ -149,6 +150,7 @@ function contextFor(fetchImpl: (...args: any[]) => any): ExecutionContext {
 	return {
 		config: {
 			FhirServer: { BaseUrl: 'http://localhost:8080/fhir', CqlOperation: '$cql' },
+			Build: { CqlFileVersion: '1.0.0' },
 		} as any,
 		cqlEngine,
 		cvl: { parse: (text: string) => (text === 'true' ? true : text) },

@@ -431,6 +431,8 @@ describe('Library-style tests (TestRunner)', () => {
       expect.objectContaining({ expression: 'output' }),
       '$evaluate',
       'https://hl7.org/fhir/uv/cql/Library/SimpleOverloadMatching|1.0.0',
+      // Build.CqlFileVersion, defaulted because baseConfig leaves it unset.
+      '1.0.0',
       expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
     );
 

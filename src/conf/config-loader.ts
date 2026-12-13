@@ -50,7 +50,7 @@ export class ConfigLoader implements Config {
 
 		this.Build = {
 			CqlFileVersion:
-				process.env.CQL_FILE_VERSION || configData.Build?.CqlFileVersion || '1.0.000',
+				process.env.CQL_FILE_VERSION || configData.Build?.CqlFileVersion || '1.0.0',
 			CqlOutputPath:
 				process.env.CQL_OUTPUT_PATH || configData.Build?.CqlOutputPath || './cql',
 			CqlVersion:
@@ -74,7 +74,8 @@ export class ConfigLoader implements Config {
 				if (env !== undefined) {
 					try {
 						const parsed = JSON.parse(env);
-						return Array.isArray(parsed) ? parsed : [];
+						if (Array.isArray(parsed)) return parsed;
+						console.warn('SKIP_LIST environment variable is not a JSON array. Falling back to SkipList in config file.');
 					} catch {
 						console.warn(
 							'Failed to parse SKIP_LIST environment variable. Falling back to SkipList in config file.'
@@ -88,7 +89,8 @@ export class ConfigLoader implements Config {
 				if (env !== undefined) {
 					try {
 						const parsed = JSON.parse(env);
-						return Array.isArray(parsed) ? parsed : [];
+						if (Array.isArray(parsed)) return parsed;
+						console.warn('ONLY_LIST environment variable is not a JSON array. Falling back to OnlyList in config file.');
 					} catch {
 						console.warn(
 							'Failed to parse ONLY_LIST environment variable. Falling back to OnlyList in config file.'
@@ -157,7 +159,7 @@ export class ConfigLoader implements Config {
 			return configValue as boolean;
 		}
 
-		return true;
+		return false;
 	}
 
 	skipListMap(): Map<string, string> {

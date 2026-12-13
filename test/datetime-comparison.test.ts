@@ -222,6 +222,7 @@ describe('runTest against a server that ignores the requested offset', () => {
 		return {
 			config: {
 				FhirServer: { BaseUrl: 'http://localhost:8080/fhir', CqlOperation: '$cql' },
+				Build: { CqlFileVersion: '1.0.0' },
 			} as any,
 			cqlEngine,
 			cvl: { parse: (text: string) => text },
