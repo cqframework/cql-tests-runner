@@ -1,4 +1,5 @@
 import { BaseExtractor } from './base-extractor.js';
+import { declaredCqlType } from '../shared/interval-utils.js';
 
 /** A CQL null result: the IG requires this on the value element with a code of `unknown`. */
 const DATA_ABSENT_REASON_URL = 'http://hl7.org/fhir/StructureDefinition/data-absent-reason';
@@ -8,46 +9,54 @@ const IS_EMPTY_LIST_URL = 'http://hl7.org/fhir/StructureDefinition/cqf-isEmptyLi
 const IS_EMPTY_TUPLE_URL = 'http://hl7.org/fhir/StructureDefinition/cqf-isEmptyTuple';
 
 /**
+ * The primitive companion element that carries the value of each CQL primitive type, per the
+ * FHIR type mapping in Conformance Requirement 4.3 of the Using CQL with FHIR IG. System.Long maps
+ * to FHIR string in R4.
+ */
+const PRIMITIVE_ELEMENT: Readonly<Record<string, string>> = {
+	Boolean: '_valueBoolean',
+	Integer: '_valueInteger',
+	Long: '_valueString',
+	Decimal: '_valueDecimal',
+	String: '_valueString',
+	Date: '_valueDate',
+	DateTime: '_valueDateTime',
+	Time: '_valueTime',
+};
+
+const SYSTEM_TYPE = /^(?:System\.)?([A-Za-z]+)$/;
+
+/** The element the IG uses for a list, a tuple, or a result of undeclared type. */
+const DEFAULT_ELEMENT = '_valueBoolean';
+
+/**
+ * The value element that should carry the parameter's absence marker.
+ *
+ * The IG places these extensions on the value element, and a null result has no value element of
+ * its own, so an engine uses the element of the type it would have sent: `_valueString` for a null
+ * String, `_valueInteger` for a null Integer, and so on. The parameter's `cqf-cqlType` names that
+ * type. A list, a tuple, a type with no primitive element, or a parameter that declares no type
+ * uses `_valueBoolean`, the IG's "arbitrary choice of boolean" for empty lists and tuples.
+ */
+function markerElement(parameter: any): string {
+	const typeString = declaredCqlType(parameter);
+	const match = typeString === undefined ? null : SYSTEM_TYPE.exec(typeString);
+	const primitive =
+		match !== null && Object.hasOwn(PRIMITIVE_ELEMENT, match[1])
+			? PRIMITIVE_ELEMENT[match[1]]
+			: undefined;
+	return primitive ?? DEFAULT_ELEMENT;
+}
+
+/**
  * True when the parameter carries a value of its own, either a `value[x]` or the `part`s of a
  * structured value. An absence marker describes a value that is not there, so a parameter that
- * does have one is not ours whatever its extensions say — the value is the result.
+ * does have one is not ours whatever its extensions say: the value is the result.
  */
 function carriesValue(parameter: any): boolean {
 	return Object.keys(parameter).some(
 		key => (key.startsWith('value') && key.length > 'value'.length) || key === 'part'
 	);
-}
-
-/**
- * Every extension that could declare the absence of a value, in the order the parameter presents
- * them: those on each primitive companion element (`_valueBoolean`, `_valueString`, …) and those
- * on the parameter itself.
- *
- * The IG places these extensions on the value element. When the value is absent there is no
- * element to hang them on, so an engine uses the companion of whatever type it would have sent —
- * `_valueBoolean` for a null Boolean, `_valueString` for a null String, and so on. Looking only at
- * `_valueBoolean`, as this extractor previously did, therefore finds a null result on some engines
- * and misses it on others; the parameter's own `extension` array is included for engines that put
- * it there instead.
- */
-function absenceExtensions(parameter: any): any[] {
-	const extensions: any[] = [];
-
-	if (Array.isArray(parameter.extension)) {
-		extensions.push(...parameter.extension);
-	}
-
-	for (const [key, child] of Object.entries(parameter)) {
-		if (!key.startsWith('_value') || child === null || typeof child !== 'object') {
-			continue;
-		}
-		const childExtensions = (child as any).extension;
-		if (Array.isArray(childExtensions)) {
-			extensions.push(...childExtensions);
-		}
-	}
-
-	return extensions;
 }
 
 function isMarker(extension: any, url: string): boolean {
@@ -70,7 +79,8 @@ function isDataAbsent(extension: any): boolean {
 
 /**
  * Extracts the results FHIR has no value for: a CQL null, an empty list and an empty tuple, each
- * declared by an extension rather than by a value.
+ * declared by an extension on the value element rather than by a value. A marker anywhere else,
+ * including on the parameter itself, is not an encoding the IG defines and is not read.
  */
 export class NullEmptyExtractor extends BaseExtractor {
 	protected _process(parameter: any): any {
@@ -78,9 +88,14 @@ export class NullEmptyExtractor extends BaseExtractor {
 			return undefined;
 		}
 
-		// First match wins, preserving the previous behaviour for a parameter that somehow
+		const element = parameter[markerElement(parameter)];
+		if (element === null || typeof element !== 'object' || !Array.isArray(element.extension)) {
+			return undefined;
+		}
+
+		// First match wins, preserving the previous behaviour for an element that somehow
 		// declares more than one of these.
-		for (const extension of absenceExtensions(parameter)) {
+		for (const extension of element.extension) {
 			if (isDataAbsent(extension)) {
 				return null;
 			}
