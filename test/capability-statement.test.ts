@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	SUPPORTED_CQL_VERSION_URL,
 	declaresOperation,
 	readCqlVersions,
 	readServerSoftware,
@@ -16,7 +17,10 @@ function hapiStatement() {
 			{
 				mode: 'server',
 				operation: [
-					{ name: 'cql', definition: 'http://localhost:8080/fhir/OperationDefinition/-s-cql' },
+					{
+						name: 'cql',
+						definition: 'http://localhost:8080/fhir/OperationDefinition/-s-cql',
+					},
 					{ name: 'reindex' },
 				],
 				resource: [
@@ -53,15 +57,59 @@ const VERSION_URL = 'http://example.org/fhir/StructureDefinition/our-cql-version
 const ENGINE_VERSION_URL = 'http://example.org/fhir/StructureDefinition/our-engine-version';
 
 describe('readCqlVersions', () => {
-	it('reads nothing when no extension urls are configured', () => {
-		// The default case: the runner guesses at no urls, so an unconfigured run reads nothing
-		// even from a statement that happens to carry extensions.
+	it('reads only cqf-supportedCqlVersion when no extension urls are configured', () => {
+		// The runner guesses at no unregistered urls, so an unconfigured run ignores other extensions.
 		const statement = {
 			...hapiStatement(),
-			extension: [{ url: VERSION_URL, valueString: '1.5' }],
+			extension: [
+				{ url: VERSION_URL, valueString: '1.5' },
+				{ url: ENGINE_VERSION_URL, valueString: '4.1.0' },
+			],
 		};
 		expect(readCqlVersions(statement)).toEqual({});
 		expect(readCqlVersions(statement, {})).toEqual({});
+	});
+
+	it('reads cqf-supportedCqlVersion from the rest entry by default', () => {
+		// The shape the Using CQL with FHIR IG's CQL CapabilityStatement profile defines.
+		const statement = hapiStatement();
+		(statement.rest[0] as any).extension = [
+			{ url: SUPPORTED_CQL_VERSION_URL, valueString: '1.5.3' },
+		];
+		expect(readCqlVersions(statement)).toEqual({ cqlVersion: '1.5.3' });
+	});
+
+	it('takes the highest of several declared CQL versions', () => {
+		const statement = {
+			rest: [
+				{
+					mode: 'server',
+					extension: [
+						{ url: SUPPORTED_CQL_VERSION_URL, valueString: '1.5.3' },
+						{ url: SUPPORTED_CQL_VERSION_URL, valueString: '2.0' },
+						{ url: SUPPORTED_CQL_VERSION_URL, valueString: '1.4' },
+					],
+				},
+			],
+		};
+		expect(readCqlVersions(statement)).toEqual({ cqlVersion: '2.0' });
+	});
+
+	it('lets a configured cqlVersion url replace cqf-supportedCqlVersion', () => {
+		const statement = {
+			rest: [
+				{
+					mode: 'server',
+					extension: [
+						{ url: SUPPORTED_CQL_VERSION_URL, valueString: '2.0' },
+						{ url: VERSION_URL, valueString: '1.5' },
+					],
+				},
+			],
+		};
+		expect(readCqlVersions(statement, { cqlVersion: VERSION_URL })).toEqual({
+			cqlVersion: '1.5',
+		});
 	});
 
 	it('finds nothing in a statement that carries no such extension', () => {
@@ -162,12 +210,19 @@ describe('declaresOperation', () => {
 
 	it('does not accept a Library operation as a system-level one, or vice versa', () => {
 		const systemOnly = {
-			rest: [{ operation: [{ name: 'cql' }], resource: [{ type: 'Library', operation: [] }] }],
+			rest: [
+				{ operation: [{ name: 'cql' }], resource: [{ type: 'Library', operation: [] }] },
+			],
 		};
 		expect(declaresOperation(systemOnly, '$evaluate')).toBe(false);
 
 		const libraryOnly = {
-			rest: [{ operation: [], resource: [{ type: 'Library', operation: [{ name: 'evaluate' }] }] }],
+			rest: [
+				{
+					operation: [],
+					resource: [{ type: 'Library', operation: [{ name: 'evaluate' }] }],
+				},
+			],
 		};
 		expect(declaresOperation(libraryOnly, '$cql')).toBe(false);
 	});

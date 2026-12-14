@@ -31,8 +31,15 @@ export class ValueMap {
 	 * @param singletonListKeys — parameter names for which a single collected value
 	 *   stays wrapped as a one-element array (matches CQL list vs scalar distinction
 	 *   when the test expectation is a list shape).
+	 * @param unwrappableKeys — the keys whose value is returned bare when it is the only key.
+	 *   Undefined means any key, as at the top level, where the one key is `return` or, for
+	 *   Library/$evaluate, the name of the define. At a level of parts only a nested list's
+	 *   `element` is unwrapped: any other single part is a tuple's one field (issue #157).
 	 */
-	constructor(private readonly singletonListKeys: ReadonlySet<string> = new Set()) {}
+	constructor(
+		private readonly singletonListKeys: ReadonlySet<string> = new Set(),
+		private readonly unwrappableKeys?: ReadonlySet<string>
+	) {}
 
 	add(key: string, value: any): void {
 		if (!this.map.has(key)) {
@@ -69,8 +76,10 @@ export class ValueMap {
 
 		const collapsed_map = this._collapse();
 		if (collapsed_map.size === 1) {
-			const value = Array.from(collapsed_map.values())[0];
-			return value instanceof ValueMap ? value.toResult() : value;
+			const [key, value] = Array.from(collapsed_map.entries())[0];
+			if (this.unwrappableKeys === undefined || this.unwrappableKeys.has(key)) {
+				return value instanceof ValueMap ? value.toResult() : value;
+			}
 		}
 
 		const result: Record<string, any> = {};

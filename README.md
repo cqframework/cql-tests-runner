@@ -83,68 +83,76 @@ actually does; the schema is the place to look for the exact types and required 
 
 | Setting | Required | Default | What it does |
 | --- | --- | --- | --- |
-| `CqlFileVersion` | yes | `1.0.0` | The version literal written into the `library` declaration of each `.cql` file produced by the `build-cql` command — `CqlFileVersion: "1.0.0"` yields `library CqlAggregateTest version '1.0.0'`. Use plain semantic versioning. It has **no effect on running tests**, and is unrelated to the CQL language version (see `CqlVersion`). Only `build-cql` reads it. |
+| `CqlFileVersion` | yes | `1.0.0` | The version literal written into the `library` declaration of each `.cql` file produced by the `build-cql` command — `CqlFileVersion: "1.0.0"` yields `library CqlAggregateTest version '1.0.0'`. Use plain semantic versioning. With `CqlOperation: "$evaluate"`, the runner also requests each generated library by this version (`.../Library/CqlAggregateTest|1.0.0`), so it must match the version of the libraries loaded on the server — rebuild and reload them after changing it. It has no effect with `$cql`, and is unrelated to the CQL language version (see `CqlVersion`). |
 | `CqlOutputPath` | yes | `./cql` | Directory `build-cql` writes generated `.cql` files to. The `build-cql` CLI output argument takes precedence. |
-| `CqlVersion` | no | `1.5` | The CQL language version the target engine implements. Drives version gating: tests carrying a `version`/`versionTo` outside this are skipped rather than run (for example the CQL 2.0 `Slice` tests are skipped against a 1.5 engine). Used unless `CapabilityVersionExtensions` is configured and the server declares a CQL version — see [Engine and version reporting](#engine-and-version-reporting). |
-| `testsRunDescription` | no | — | Free-text label for the run, copied into the results report. |
-| `cqlTranslator` | no | `Unknown` | Name of the translator under test. Recorded in the results report only. |
-| `cqlTranslatorVersion` | no | `Unknown` | Version of the translator. Recorded in the results report only. |
-| `cqlEngine` | no | `Unknown` | Name of the engine under test. Recorded in the results report only. |
-| `cqlEngineVersion` | no | `Unknown` | Version of the engine. Recorded in the results report only. |
-| `CapabilityVersionExtensions` | no | — | Extension urls under which the target server publishes the five values above, so they can be read from its `CapabilityStatement` instead of taken from here. No such extension is registered, so there is no default and detection is off unless configured — see [Engine and version reporting](#engine-and-version-reporting). |
+| `CqlVersion` | no | `1.5` | The CQL language version the target engine implements. Drives version gating: tests carrying a `version`/`versionTo` outside this are skipped rather than run (for example the CQL 2.0 `Slice` tests are skipped against a 1.5 engine). Taken from the server instead when its `CapabilityStatement` declares a supported CQL version — see [Engine and version reporting](#engine-and-version-reporting). |
+| `testsRunDescription` | no | — (see note) | Free-text label for the run, copied into the results report. |
+| `cqlTranslator` | no | `Unknown` (see note) | Name of the translator under test. Recorded in the results report only. |
+| `cqlTranslatorVersion` | no | `Unknown` (see note) | Version of the translator. Recorded in the results report only. |
+| `cqlEngine` | no | `Unknown` (see note) | Name of the engine under test. Recorded in the results report only. |
+| `cqlEngineVersion` | no | `Unknown` (see note) | Version of the engine. Recorded in the results report only. |
+| `CapabilityVersionExtensions` | no | — | Extension urls under which the target server publishes the values above, so they can be read from its `CapabilityStatement` instead of taken from here. `cqlVersion` defaults to the registered `cqf-supportedCqlVersion`; the other four have no registered extension and are read only if configured — see [Engine and version reporting](#engine-and-version-reporting). |
+
+Note: the defaults above apply to the CLI. When a configuration is submitted through the server or MCP endpoints, `testsRunDescription`, `cqlTranslator`, `cqlTranslatorVersion`, `cqlEngine` and `cqlEngineVersion` default to `No configuration provided` instead.
 
 ##### Engine and version reporting
 
 At the start of a run the runner reads the target server's `CapabilityStatement` from
 `{BaseUrl}/metadata`. Where the server declares a value about its own CQL implementation, that is
-preferred; anything it does not declare falls back to the configuration file, so these settings
-remain the effective source for most servers. Which source was used is logged.
+preferred; anything it does not declare falls back to the configuration file. Which source was used
+is logged.
 
 `CqlVersion` is the one with behavioural consequence — it drives version gating. The other four
 (`cqlTranslator`, `cqlTranslatorVersion`, `cqlEngine`, `cqlEngineVersion`) are provenance recorded
 in the results report. A wrong configured value is not detected, so keep them accurate for the
 server you are pointing at.
 
-**In practice, expect the fallback.** A `CapabilityStatement` has no element for a CQL language,
-translator or engine version, and **no extension for them is registered** — HL7's guidance is that a
-server documents its expression-language capabilities in the statement's narrative text rather than
-computably. Because there is no url to rely on, the runner guesses at none. Version detection is
-therefore opt-in: point `Build.CapabilityVersionExtensions` at the extension urls your server
-actually publishes.
+**CQL version.** The Using CQL with FHIR IG's
+[CQL CapabilityStatement profile](https://hl7.org/fhir/uv/cql/StructureDefinition-cql-capabilitystatement.html)
+declares the supported CQL versions with the
+[`cqf-supportedCqlVersion`](https://hl7.org/fhir/extensions/StructureDefinition-cqf-supportedCqlVersion.html)
+extension on `CapabilityStatement.rest` (a `valueString`, repeated once per version, for example
+`"1.5"` or `"1.5.3"`). The runner reads it with no configuration. If several versions are declared,
+tests are gated at the highest. If it differs from a configured `CqlVersion`, the server's value is
+used and a warning is logged.
+
+**Engine and translator.** No extension is registered for the engine or translator name or
+version, so the runner guesses at none. For a server that publishes them under its own extensions,
+point `Build.CapabilityVersionExtensions` at those urls:
 
 ```jsonc
 "Build": {
   "CqlVersion": "1.5",
-  "cqlEngineVersion": "4.1.0",
+  "cqlEngineVersion": "5.8.0",
   // Only needed for a server that publishes these; omit it otherwise.
   "CapabilityVersionExtensions": {
-    "cqlVersion": "http://example.org/fhir/StructureDefinition/our-cql-version",
     "cqlEngineVersion": "http://example.org/fhir/StructureDefinition/our-engine-version"
   }
 }
 ```
 
 Each key is optional, and any of `cqlVersion`, `cqlEngine`, `cqlEngineVersion`, `cqlTranslator` and
-`cqlTranslatorVersion` may be given a url. A url is looked for on the `CapabilityStatement` itself
-and on its `rest` entry, taking `valueString` or `valueCode`; a field with no configured url is never
-looked up. With the setting omitted the run logs
+`cqlTranslatorVersion` may be given a url (a `cqlVersion` url replaces `cqf-supportedCqlVersion`).
+A url is looked for on the `rest` entry and on the `CapabilityStatement` itself, taking
+`valueString` or `valueCode`.
 
-```
-No Build.CapabilityVersionExtensions configured; using the configured version values.
-```
-
-which is the expected outcome against current servers. HAPI FHIR 8.10.0, for example, reports only
+**In practice, expect the fallback.** HAPI FHIR 9.0.0 declares none of these; it reports only
 
 ```json
 { "fhirVersion": "4.0.1",
-  "software": { "name": "HAPI FHIR Server", "version": "8.10.0" } }
+  "software": { "name": "HAPI FHIR Server", "version": "9.0.0" } }
+```
+
+and the run logs
+
+```
+The server declares no CQL version (cqf-supportedCqlVersion) or configured version extension; using the configured values.
 ```
 
 `software.name`/`software.version` are reported separately as **FHIR server** provenance and are
-deliberately never used as the CQL engine's identity: the FHIR server (HAPI 8.10.0) is a different
-product from the CQL engine it hosts (for example the CQF engine 4.1.0). Substituting one for the
-other would record a wrong engine version and, if applied to `CqlVersion`, change which tests are
-gated.
+deliberately never used as the CQL engine's identity: the FHIR server (HAPI 9.0.0) is a different
+product from the CQL engine it hosts. Substituting one for the other would record a wrong engine
+version and, if applied to `CqlVersion`, change which tests are gated.
 
 What a `CapabilityStatement` *does* declare reliably is which operations a server supports, so the
 runner also checks that the configured `CqlOperation` is advertised — the system-level `$cql`
@@ -157,8 +165,8 @@ operations at all, is not treated as a failure: the run proceeds on the configur
 | Setting | Required | Default | What it does |
 | --- | --- | --- | --- |
 | `ResultsPath` | yes | `./results` | Directory the results JSON is written to. The CLI output argument takes precedence. |
-| `SkipList` | yes | `[]` | Tests to skip, each `{ testsName, groupName, testName, reason }`. Skipped tests appear in the results with status `skip` and the given reason. See below. |
-| `OnlyList` | no | `[]` | If non-empty, only these tests run and all others are skipped, each `{ testsName, groupName, testName }`. See below. |
+| `SkipList` | yes | `[]` | Tests to skip, each `{ testsName, groupName?, testName?, reason }`. An entry can name a whole test file, a group or a single test. Skipped tests appear in the results with status `skip` and the given reason. See below. |
+| `OnlyList` | no | `[]` | If non-empty, only these tests run and all others are skipped, each `{ testsName, groupName?, testName? }`. An entry can name a whole test file, a group or a single test. See below. |
 
 `Debug` — development aids.
 
@@ -166,7 +174,7 @@ operations at all, is not treated as a failure: the run proceeds on the configur
 | --- | --- | --- | --- |
 | `QuickTest` | yes | `false` | Smoke-test mode. When `true`, loading stops after the **first group of the first test file**, so only a handful of tests run. Use it to check connectivity to a server, not to assess conformance. Equivalent to the `--quick` CLI flag. |
 
-To skip tests, add entries to the `SkipList` with the corresponding `testsName`, `groupName`, `testName`, and `reason`.
+To skip tests, add entries to the `SkipList` with a `testsName` and a `reason`. An entry with only `testsName` skips the whole test file; add `groupName` to skip one group, and `testName` as well to skip one test. When more than one entry matches a test, the most specific one's `reason` is reported.
 
 ```jsonc
 {
@@ -179,7 +187,16 @@ To skip tests, add entries to the `SkipList` with the corresponding `testsName`,
         "testsName": "CqlAggregateTest",
         "groupName": "AggregateTests",
         "testName": "RolledOutIntervals",
-        "reason": "CQLtoELM - Could not resolve identifier MedicationRequestIntervals in the current library"
+        "reason": "Skips a single test"
+      },
+      {
+        "testsName": "CqlTypesTest",
+        "reason": "Skips every test in the file"
+      },
+      {
+        "testsName": "CqlListOperatorsTest",
+        "groupName": "ProperContains",
+        "reason": "Skips every test in the group"
       },
       // add more tests to skip as necessary...
     ]
@@ -188,7 +205,7 @@ To skip tests, add entries to the `SkipList` with the corresponding `testsName`,
 }
 ```
 
-To run only a specified set of tests (and skip all others), add entries to the `OnlyList` with the corresponding `testsName`, `groupName`, and `testName`.
+To run only a specified set of tests (and skip all others), add entries to the `OnlyList`. As with the `SkipList`, `testsName` alone selects a whole file, adding `groupName` selects a group, and adding `testName` selects one test.
 
 ```jsonc
 {
@@ -211,6 +228,36 @@ To run only a specified set of tests (and skip all others), add entries to the `
 ```
 
 Create your own configuration file and reference it when running the commands. You can use `conf/localhost.json` as a template for a new configuration with your own settings.
+
+### Evaluation timestamp and timezone offset
+
+CQL evaluates every request against an _evaluation request timestamp_: `Now()`, `Today()` and `TimeOfDay()` return it, and a DateTime written without a timezone offset (such as `@2012-04-01T00:00`) takes its offset. The runner sets this timestamp for every test instead of leaving it to the server's clock and zone:
+
+- By default, a test is evaluated at the start of the run, **in UTC**.
+- A test can fix the timestamp with an `evaluationDateTime` attribute, or only its offset with an `evaluationTimezoneOffset` attribute ([cql-tests#28](https://github.com/cqframework/cql-tests/issues/28)). Offsets may be written `Z`, `±HH:MM`, or in CQL's decimal hours (`-6.0`). Specifying both is an error, because an `evaluationDateTime` already carries its offset.
+
+```xml
+<test name="NowIsTheRequestTimestamp" evaluationDateTime="2014-01-01T00:00:00.000Z">
+  <expression>Now()</expression>
+  <output>@2014-01-01T00:00:00.000Z</output>
+</test>
+```
+
+The timestamp is sent both as the `timestamp` input parameter of `$cql` and `Library/$evaluate`, as defined in [Using CQL With FHIR](https://build.fhir.org/ig/HL7/cql-ig/), and as the `Timezone` client-timezone header ([FHIR HTTP: Client Timezone](https://hl7.org/fhir/R5/http.html#timezones)). A server that supports neither ignores them.
+
+At the start of each run the runner checks whether the server acts on each mechanism, and logs the answer. The results file records it under `evaluationRequest`, and records each test's timestamp as `evaluationTimestamp`. Against a server that honours neither, DateTime results are computed in the server's own timezone, whatever the test requested.
+
+#### How DateTime results are compared
+
+Two DateTimes are equal when they have the same precision, the same offset and the same wall-clock time. `Z` and `+00:00` are the same offset, so `@2005-05-10T10:20:30Z` equals `@2005-05-10T10:20:30+00:00`. The offset is part of the value an engine returns, so `@2005-05-10T16:20:30Z` does not equal `@2005-05-10T10:20:30-06:00`, even though they are the same instant. Values at different precisions are never equal.
+
+A DateTime written without an offset, as most expected outputs are, is read at the offset the evaluation actually ran at:
+
+- If the server honours the timestamp or the `Timezone` header, that is the test's requested offset (UTC by default).
+- If it honours neither, a test that sets no timing of its own is compared at the server's own offset, which the start-of-run check observes and records as `evaluationRequest.serverTimezoneOffset`. The runner chose UTC for that test, and the engine evaluated in its own offset instead, so the expected value is judged against the evaluation that produced the result.
+- A test that sets `evaluationDateTime` or `evaluationTimezoneOffset` is always compared at the offset it asked for. If the server ignored it, the test fails.
+
+A result carrying the `time-hasOffset` extension set to `false` ([Using CQL With FHIR](https://build.fhir.org/ig/HL7/cql-ig/)) is treated as having no offset: FHIR requires an offset on a `dateTime` with a time, so the extension marks it as an artifact of the representation.
 
 ### Running the tests
 
@@ -296,7 +343,7 @@ export CQL_TESTS_PATH=cql-tests/tests/cql
 ```
 
 Every environment variable below takes precedence over the corresponding value in the
-configuration file. An unset variable falls back to the file, and then to the default listed in
+configuration file. An unset or empty variable falls back to the file, and then to the default listed in
 the [Configuration Reference](#configuration-reference).
 
 | Environment variable | Overrides |
@@ -312,7 +359,7 @@ the [Configuration Reference](#configuration-reference).
 | `CQL_ENGINE` | `Build.cqlEngine` |
 | `CQL_ENGINE_VERSION` | `Build.cqlEngineVersion` |
 | `RESULTS_PATH` | `Tests.ResultsPath` |
-| `SKIP_LIST` | `Tests.SkipList` — a JSON array string. If it fails to parse, a warning is logged and the value in the configuration file is used. |
+| `SKIP_LIST` | `Tests.SkipList` — a JSON array string. If it fails to parse or is not an array, a warning is logged and the value in the configuration file is used. |
 | `ONLY_LIST` | `Tests.OnlyList` — a JSON array string, same parse-failure behaviour as `SKIP_LIST`. |
 | `QUICK_TEST` | `Debug.QuickTest` — only the exact string `true` enables it; any other value is `false`. |
 
@@ -462,6 +509,8 @@ Use FHIR Range + cqf-cqlType for intervals.
 Avoid string comparison; compare structured values.
 
 Numeric intervals (`Interval<Integer>`, `Interval<Long>`, `Interval<Decimal>`) are mapped per [FHIR-56226](https://jira.hl7.org/browse/FHIR-56226): a FHIR `Range` whose boundaries are unity quantities (`code: "1"`, `system: http://unitsofmeasure.org`) carrying a [`quantity-precision`](http://hl7.org/fhir/StructureDefinition/quantity-precision) extension. Because `Range` cannot express open boundaries, an open boundary is sent as its closed equivalent at the stated precision (e.g., `Interval[1.0, 1.4)` becomes `Range [1.0, 1.3]` with precision 1). The runner identifies numeric intervals by the [`cqf-cqlType`](http://hl7.org/fhir/StructureDefinition/cqf-cqlType) extension on the returned parameter (e.g., `Interval<System.Decimal>`); a `Range` returned without it is treated as a quantity interval, so engines must declare the type for these tests to pass. Declared numeric intervals are extracted as plain numeric intervals and, when comparing, the runner normalizes open and closed boundary forms using the declared precision (falling back to the CQL defaults: step 1 for Integer/Long, 10^-8 for Decimal), so an expected `Interval[1.0, 1.4)` matches both `[1.0, 1.3]` at precision 1 and an open-boundary representation.
+
+Time-bearing values (`DateTime`, `Time` and the boundaries of their intervals) may carry the [`time-precision`](http://hl7.org/fhir/StructureDefinition/time-precision) extension on the primitive element (`_valueDateTime`, `_valueTime`, `_start`, `_end`). FHIR `dateTime` and `time` require minutes and seconds once an hour is present, while CQL allows hour- and minute-precision values, so a conformant engine zero-pads the missing components and declares the real precision with that extension (`h`, `min`, `s` or `ms`). The runner drops the padded components again before comparing, so a `valueDateTime` of `2005-05-10T10:00:00Z` declared at `h` is read as `@2005-05-10T10Z`; any timezone offset is kept as sent.
 
 ```mermaid
 flowchart LR

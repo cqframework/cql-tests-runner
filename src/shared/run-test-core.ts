@@ -18,6 +18,13 @@ import {
 	readServerSoftware,
 	resolveValue,
 } from '../cql-engine/capability-statement.js';
+import type { OnlySelection, SkipSelection } from '../conf/test-selection.js';
+import { TIMEZONE_HEADER_NAME, resolveEvaluationTiming } from './evaluation-context.js';
+import {
+	effectiveEvaluationOffsetMinutes,
+	probeEvaluationRequestSupport,
+} from './evaluation-request-probe.js';
+import { expectsError } from './invalid-utils.js';
 
 /**
  * Shared execution state for a test run: the resolved config, the engine, the CVL parser,
@@ -30,8 +37,10 @@ export interface ExecutionContext {
 	cvl: any;
 	tests: Tests[];
 	resultExtractor: ResultExtractor;
-	skipMap: Map<string, string>;
-	onlySet: Set<string>;
+	skip: SkipSelection;
+	only: OnlySelection;
+	/** The start of the run: the evaluation request timestamp of every test that does not set one. */
+	runInstant: Date;
 }
 
 /**
@@ -56,10 +65,30 @@ export async function createExecutionContext(configData: any): Promise<Execution
 		build?.cqlEngine ?? '',
 		build?.cqlEngineVersion ?? ''
 	);
-	// Prefer what the server declares about its CQL implementation, falling back to the configured
-	// values. Versions are not standardised in a CapabilityStatement, so in practice most runs fall
-	// back to config; the source of each value is logged so a report is never ambiguous about it.
+	// Prefer what the server declares about its CQL implementation (cqf-supportedCqlVersion, plus any
+	// configured extensions), falling back to the configured values; the source is logged.
 	await applyEngineVersions(cqlEngine, config);
+
+	cqlEngine.evaluationRequestSupport = await probeEvaluationRequestSupport(
+		cqlEngine.apiUrl!,
+		config.FhirServer.CqlOperation
+	);
+	const {
+		defaultTimezoneOffset,
+		timestampParameterHonored,
+		timezoneHeaderHonored,
+		serverTimezoneOffset,
+	} = cqlEngine.evaluationRequestSupport;
+	const describe = (honored: boolean | null) =>
+		honored === null ? 'unknown' : honored ? 'yes' : 'no';
+	console.log(
+		`Evaluation requests default to timezone offset ${defaultTimezoneOffset}; server honours ` +
+			`timestamp parameter: ${describe(timestampParameterHonored)}, ` +
+			`Timezone header: ${describe(timezoneHeaderHonored)}` +
+			(serverTimezoneOffset !== null
+				? `; results are compared at the server's own offset ${serverTimezoneOffset}`
+				: '')
+	);
 
 	// @ts-expect-error - cvl.mjs has no declaration file
 	const cvlModule = await import('../../cvl/cvl.mjs');
@@ -67,10 +96,19 @@ export async function createExecutionContext(configData: any): Promise<Execution
 
 	const tests = TestLoader.load();
 	const resultExtractor = buildExtractor();
-	const skipMap = config.skipListMap();
-	const onlySet = config.onlyListSet();
+	const skip = config.skipSelection();
+	const only = config.onlySelection();
 
-	return { config, cqlEngine, cvl, tests, resultExtractor, skipMap, onlySet };
+	return {
+		config,
+		cqlEngine,
+		cvl,
+		tests,
+		resultExtractor,
+		skip,
+		only,
+		runInstant: new Date(),
+	};
 }
 
 /**
@@ -109,16 +147,18 @@ async function applyEngineVersions(cqlEngine: CQLEngine, config: ConfigLoader): 
 	if (fromServer.length > 0) {
 		console.log(`Versions declared by the server: ${fromServer.join(', ')}`);
 	} else if (capabilityStatement !== undefined) {
-		// Distinguish "asked and the server said nothing" from "never asked", so a missing
-		// Build.CapabilityVersionExtensions does not look like a silent server.
-		const configuredAny =
-			Object.values(build?.CapabilityVersionExtensions ?? {}).filter(
-				url => typeof url === 'string' && url.trim() !== ''
-			).length > 0;
 		console.log(
-			configuredAny
-				? 'The server declares none of the configured version extensions; using the configured values.'
-				: 'No Build.CapabilityVersionExtensions configured; using the configured version values.'
+			'The server declares no CQL version (cqf-supportedCqlVersion) or configured version extension; using the configured values.'
+		);
+	}
+	const configuredCqlVersion = build?.CqlVersion;
+	if (
+		resolved.cqlVersion.source === 'capability-statement' &&
+		configuredCqlVersion &&
+		compareVersions(configuredCqlVersion, resolved.cqlVersion.value) !== 0
+	) {
+		console.warn(
+			`The server declares CQL ${resolved.cqlVersion.value}, but Build.CqlVersion is ${configuredCqlVersion}; tests are gated at ${resolved.cqlVersion.value}.`
 		);
 	}
 
@@ -198,8 +238,8 @@ function logSkip(result: InternalTestResult): void {
 /**
  * Runs a single test against the engine and records its outcome on `result`. Applies skip
  * precedence (pre-marked skip → OnlyList → config SkipList → version gating), then POSTs the
- * expression, extracts the actual value, and classifies pass/fail/error. Errors expected by
- * `invalid="true"/"semantic"` tests pass only when the engine actually erred.
+ * expression, extracts the actual value, and classifies pass/fail/error. A test whose `invalid`
+ * attribute names any of the four error kinds passes only when the engine actually erred.
  *
  * This is the single implementation shared by the CLI and server runners — both use `fetch` and
  * identical classification, so a test scores the same regardless of how it is invoked.
@@ -208,9 +248,9 @@ export async function runTest(
 	result: InternalTestResult,
 	ctx: ExecutionContext
 ): Promise<InternalTestResult> {
-	const { config, cqlEngine, cvl, resultExtractor, skipMap, onlySet } = ctx;
+	const { config, cqlEngine, cvl, resultExtractor, skip, only, runInstant } = ctx;
 	const apiUrl = cqlEngine.apiUrl!;
-	const key = `${result.testsName}-${result.groupName}-${result.testName}`;
+	const skipReason = skip.reasonFor(result);
 
 	// Skip precedence.
 	if (result.testStatus === 'skip') {
@@ -219,14 +259,14 @@ export async function runTest(
 		}
 		logSkip(result);
 		return result;
-	} else if (onlySet.size > 0 && !onlySet.has(key)) {
+	} else if (!only.includes(result)) {
 		result.testStatus = 'skip';
 		result.skipMessage = 'Skipped by OnlyList filter';
 		logSkip(result);
 		return result;
-	} else if (skipMap.has(key)) {
+	} else if (skipReason !== undefined) {
 		result.testStatus = 'skip';
-		result.skipMessage = `Skipped by config: ${skipMap.get(key) || ''}`;
+		result.skipMessage = `Skipped by config: ${skipReason}`;
 		logSkip(result);
 		return result;
 	} else if (result.library !== undefined && config.FhirServer.CqlOperation !== '$evaluate') {
@@ -248,6 +288,24 @@ export async function runTest(
 		return result;
 	}
 
+	// The evaluation request timestamp: the test's own, or the run's start in the test's offset
+	// (UTC unless the test says otherwise). An unusable timing attribute is a defect in the test.
+	const timing = resolveEvaluationTiming(result, runInstant);
+	if (!timing.ok) {
+		result.testStatus = 'error';
+		result.error = { message: timing.message, name: 'InvalidTestDefinition' };
+		console.log(
+			'Test %s:%s:%s status: %s error: %s',
+			result.testsName,
+			result.groupName,
+			result.testName,
+			result.testStatus,
+			timing.message
+		);
+		return result;
+	}
+	result.evaluationTimestamp = timing.timestamp;
+
 	let publishedLibrary: PublishedLibrary | undefined;
 
 	try {
@@ -262,13 +320,18 @@ export async function runTest(
 		const data = generateParametersResource(
 			result,
 			config.FhirServer.CqlOperation,
-			publishedLibrary?.canonical
+			publishedLibrary?.canonical,
+			config.Build.CqlFileVersion,
+			timing.timestamp
 		);
 
+		// The timestamp goes both as the operation's `timestamp` input and as the client-timezone
+		// header Using CQL With FHIR recommends; a server that supports neither ignores both.
 		const response = await fetch(apiUrl, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
+				[TIMEZONE_HEADER_NAME]: timing.timestamp,
 			},
 			body: JSON.stringify(data),
 		});
@@ -283,11 +346,23 @@ export async function runTest(
 		const invalid = result.invalid;
 		const erroredOut = responseIndicatesError(response.status, responseBody);
 
-		if (invalid === 'true' || invalid === 'semantic') {
-			// The expression is expected to error; it passes only if the engine erred.
+		if (expectsError(invalid)) {
+			// The expression is expected to error; it passes only if the engine erred. All four
+			// error kinds (syntax, semantic, execution, true) are treated alike here — the test
+			// asks for a failure, and the runner does not police which kind the engine produced.
 			result.testStatus = erroredOut ? 'pass' : 'fail';
 		} else if (!erroredOut) {
-			result.testStatus = resultsEqual(parsedExpected, result.actual) ? 'pass' : 'fail';
+			// A DateTime the test writes without an offset is read at the offset the evaluation
+			// ran at: the requested one, or, for a test that sets no timing of its own, the
+			// server's own offset if the server ignores the request.
+			const evaluationOffsetMinutes = effectiveEvaluationOffsetMinutes(
+				cqlEngine.evaluationRequestSupport,
+				timing.offsetMinutes,
+				result.evaluationDateTime !== undefined || result.evaluationTimezoneOffset !== undefined
+			);
+			result.testStatus = resultsEqual(parsedExpected, result.actual, { evaluationOffsetMinutes })
+				? 'pass'
+				: 'fail';
 		} else {
 			result.testStatus = 'fail';
 		}

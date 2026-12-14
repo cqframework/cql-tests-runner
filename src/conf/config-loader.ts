@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Config, SkipItem, OnlyItem } from '../models/config-types.js';
 import type { CapabilityVersionExtensions } from '../cql-engine/capability-statement.js';
+import { OnlySelection, SkipSelection } from './test-selection.js';
 import { ConfigValidator } from './config-validator.js';
 import type { ValidationError } from './config-validator.js';
 
@@ -67,7 +68,7 @@ export class ConfigLoader implements Config {
 				process.env.CQL_ENGINE || configData.Build?.cqlEngine || 'Unknown',
 			cqlEngineVersion:
 				process.env.CQL_ENGINE_VERSION || configData.Build?.cqlEngineVersion || 'Unknown',
-			// No default: with no configured urls nothing is read from the CapabilityStatement.
+			// Optional; cqlVersion is read from cqf-supportedCqlVersion even when this is unset.
 			CapabilityVersionExtensions: configData.Build?.CapabilityVersionExtensions
 		};
 
@@ -78,7 +79,8 @@ export class ConfigLoader implements Config {
 				if (env !== undefined) {
 					try {
 						const parsed = JSON.parse(env);
-						return Array.isArray(parsed) ? parsed : [];
+						if (Array.isArray(parsed)) return parsed;
+						console.warn('SKIP_LIST environment variable is not a JSON array. Falling back to SkipList in config file.');
 					} catch {
 						console.warn(
 							'Failed to parse SKIP_LIST environment variable. Falling back to SkipList in config file.'
@@ -92,7 +94,8 @@ export class ConfigLoader implements Config {
 				if (env !== undefined) {
 					try {
 						const parsed = JSON.parse(env);
-						return Array.isArray(parsed) ? parsed : [];
+						if (Array.isArray(parsed)) return parsed;
+						console.warn('ONLY_LIST environment variable is not a JSON array. Falling back to OnlyList in config file.');
 					} catch {
 						console.warn(
 							'Failed to parse ONLY_LIST environment variable. Falling back to OnlyList in config file.'
@@ -161,27 +164,15 @@ export class ConfigLoader implements Config {
 			return configValue as boolean;
 		}
 
-		return true;
+		return false;
 	}
 
-	skipListMap(): Map<string, string> {
-		const skipList = this.Tests.SkipList;
-		const skipMap = new Map(
-			skipList.map(skipItem => [
-				`${skipItem.testsName}-${skipItem.groupName}-${skipItem.testName}`,
-				skipItem.reason,
-			])
-		);
-		return skipMap;
+	skipSelection(): SkipSelection {
+		return new SkipSelection(this.Tests.SkipList);
 	}
 
-	onlyListSet(): Set<string> {
-		const onlyList = this.Tests.OnlyList ?? [];
-		return new Set(
-			onlyList.map(
-				onlyItem => `${onlyItem.testsName}-${onlyItem.groupName}-${onlyItem.testName}`
-			)
-		);
+	onlySelection(): OnlySelection {
+		return new OnlySelection(this.Tests.OnlyList ?? []);
 	}
 
 	#validateConfig(configPath: string, configData: any): void {

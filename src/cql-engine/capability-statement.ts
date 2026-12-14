@@ -6,20 +6,29 @@
  * - **Operation support** is declared by base FHIR and is reliable. A server lists the system-level
  *   `$cql` operation and the `Library` `$evaluate` operation, so the configured `CqlOperation` can
  *   be checked before a run instead of failing test by test.
- * - **Versions are not standardised.** A CapabilityStatement has no element for a CQL language,
- *   engine or translator version, and no extension for them is registered either — the HL7 SDC
- *   guidance is that a server "SHALL document their capabilities around languages and language
- *   extensions in the textual documentation" of the statement, i.e. as prose. Because there is no
- *   url to rely on, this module invents none: a deployment whose server does publish them
- *   configures the extension urls (`Build.CapabilityVersionExtensions`), and otherwise nothing is
- *   read and the configured version values stand.
+ * - **The CQL language version has a registered extension.** The Using CQL with FHIR IG's
+ *   CQL CapabilityStatement profile puts `cqf-supportedCqlVersion` ({@link SUPPORTED_CQL_VERSION_URL},
+ *   a `valueString`, 0..*) on `CapabilityStatement.rest`, one per CQL version the server supports.
+ *   It is read by default; a server that declares several versions is gated at the highest.
+ * - **Engine and translator names and versions have no registered extension.** There is no url to
+ *   rely on, so this module invents none: a deployment whose server does publish them configures
+ *   the extension urls (`Build.CapabilityVersionExtensions`), and otherwise the configured values
+ *   stand.
  *
  * `software.name`/`software.version` are deliberately *not* treated as the CQL engine's identity:
- * they describe the FHIR server (for example "HAPI FHIR Server" 8.10.0), which is a different
- * product from the CQL engine it hosts (for example the CQF engine 4.1.0). Reporting one as the
+ * they describe the FHIR server (for example "HAPI FHIR Server" 9.0.0), which is a different
+ * product from the CQL engine it hosts (for example the CQF engine 5.8.0). Reporting one as the
  * other would record a wrong engine version, and — if it reached `CqlVersion` — silently change
  * which tests are version-gated. They are reported separately as server provenance instead.
  */
+
+/**
+ * The extension the Using CQL with FHIR IG's CQL CapabilityStatement profile
+ * (http://hl7.org/fhir/uv/cql/StructureDefinition/cql-capabilitystatement) defines on
+ * `CapabilityStatement.rest` for each CQL version the server supports, e.g. "1.5" or "1.5.3".
+ */
+export const SUPPORTED_CQL_VERSION_URL =
+	'http://hl7.org/fhir/StructureDefinition/cqf-supportedCqlVersion';
 
 /**
  * The CQL implementation values a server can be asked to declare. Which extension carries each one
@@ -38,9 +47,9 @@ export type CqlVersionField = (typeof CQL_VERSION_FIELDS)[number];
 /**
  * Maps a CQL implementation value to the extension url a particular server publishes it under.
  *
- * There is no registered extension for any of these, so the runner does not guess at urls: a
- * deployment that has a server publishing them configures the mapping, and a deployment that does
- * not simply leaves it unset and falls back to the configured version values.
+ * `cqlVersion` defaults to {@link SUPPORTED_CQL_VERSION_URL}. The other four have no registered
+ * extension, so the runner does not guess at urls: a deployment that has a server publishing them
+ * configures the mapping, and otherwise they fall back to the configured values.
  */
 export type CapabilityVersionExtensions = Partial<Record<CqlVersionField, string>>;
 
@@ -74,32 +83,41 @@ export function readServerSoftware(capabilityStatement: any): ServerSoftware {
 	};
 }
 
-function extensionValue(extensions: any, url: string): string | undefined {
+/** Every non-blank `valueString`/`valueCode` of the extensions with the given url, in order. */
+function extensionValues(extensions: any, url: string): string[] {
 	if (!Array.isArray(extensions)) {
-		return undefined;
+		return [];
 	}
+	const values: string[] = [];
 	for (const extension of extensions) {
 		if (extension === null || typeof extension !== 'object') continue;
 		if (extension.url !== url) continue;
 		if (typeof extension.valueString === 'string' && extension.valueString.trim() !== '') {
-			return extension.valueString;
-		}
-		if (typeof extension.valueCode === 'string' && extension.valueCode.trim() !== '') {
-			return extension.valueCode;
+			values.push(extension.valueString.trim());
+		} else if (typeof extension.valueCode === 'string' && extension.valueCode.trim() !== '') {
+			values.push(extension.valueCode.trim());
 		}
 	}
-	return undefined;
+	return values;
+}
+
+/** Numeric dotted-version order ("1.5" < "1.5.3" < "2.0"); missing segments count as 0. */
+function versionOrder(a: string, b: string): number {
+	const pa = a.split('.').map(n => parseInt(n, 10) || 0);
+	const pb = b.split('.').map(n => parseInt(n, 10) || 0);
+	for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+		const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+		if (d !== 0) return d;
+	}
+	return 0;
 }
 
 /**
- * The CQL implementation versions a server publishes under the configured extension urls, looked up
- * on the statement itself and on its `rest` entry. Fields with no configured url, or that the
- * server says nothing about, are left absent so a caller can tell "not declared" from "declared as
- * empty" and fall back rather than record a guess.
- *
- * With no configured urls this returns nothing, which is the expected result today: no extension
- * for these values is registered, and HL7's guidance is that a server describes its
- * expression-language capabilities in the statement's narrative text rather than computably.
+ * The CQL implementation versions a server publishes, looked up on its `rest` entry and on the
+ * statement itself. `cqlVersion` is read from {@link SUPPORTED_CQL_VERSION_URL} unless configured
+ * otherwise, and when several versions are declared the highest is returned. The other fields are
+ * read only from configured urls. Fields the server says nothing about are left absent so a caller
+ * can tell "not declared" from "declared as empty" and fall back rather than record a guess.
  */
 export function readCqlVersions(
 	capabilityStatement: any,
@@ -112,22 +130,27 @@ export function readCqlVersions(
 
 	const restEntries = Array.isArray(capabilityStatement.rest) ? capabilityStatement.rest : [];
 	const extensionSets = [
-		capabilityStatement.extension,
 		...restEntries.map((entry: any) => entry?.extension),
+		capabilityStatement.extension,
 	];
+	const urls: CapabilityVersionExtensions = {
+		cqlVersion: SUPPORTED_CQL_VERSION_URL,
+		...extensionUrls,
+	};
 
 	for (const field of CQL_VERSION_FIELDS) {
-		const url = extensionUrls[field];
-		if (url === undefined || url.trim() === '') {
+		const url = urls[field]?.trim();
+		if (url === undefined || url === '') {
 			continue;
 		}
-		for (const extensions of extensionSets) {
-			const value = extensionValue(extensions, url);
-			if (value !== undefined) {
-				found[field] = value;
-				break;
-			}
+		const values = extensionSets.flatMap(extensions => extensionValues(extensions, url));
+		if (values.length === 0) {
+			continue;
 		}
+		found[field] =
+			field === 'cqlVersion'
+				? values.reduce((max, v) => (versionOrder(v, max) > 0 ? v : max))
+				: values[0];
 	}
 
 	return found;
