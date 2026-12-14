@@ -703,6 +703,105 @@ test('period with Interval<System.Date> cqlType yields date literals', () => {
 	});
 });
 
+// cqf-cqlType's context of use is ParameterDefinition, Parameters.parameter,
+// Parameters.parameter.part and Extension: not a Period. One on the Period is ignored, so the
+// Period is read as an Interval<DateTime>, and a Date interval test fails as it should.
+test('a cqlType extension on the Period itself is ignored', () => {
+	expect(
+		extractor!.extract({
+			resourceType: 'Parameters',
+			parameter: [
+				{
+					name: 'return',
+					valuePeriod: {
+						extension: [
+							{
+								url: 'http://hl7.org/fhir/StructureDefinition/cqf-cqlType',
+								valueString: 'Interval<System.Date>',
+							},
+						],
+						start: '2018-01-01',
+						end: '2018-01-04',
+					},
+				},
+			],
+		})
+	).toStrictEqual({
+		lowClosed: true,
+		low: '@2018-01-01T',
+		highClosed: true,
+		high: '@2018-01-04T',
+	});
+});
+
+test("the parameter's cqlType decides, whatever type the Period carries", () => {
+	expect(
+		extractor!.extract({
+			resourceType: 'Parameters',
+			parameter: [
+				{
+					name: 'return',
+					extension: [
+						{
+							url: 'http://hl7.org/fhir/StructureDefinition/cqf-cqlType',
+							valueString: 'Interval<System.DateTime>',
+						},
+					],
+					valuePeriod: {
+						extension: [
+							{
+								url: 'http://hl7.org/fhir/StructureDefinition/cqf-cqlType',
+								valueString: 'Interval<System.Date>',
+							},
+						],
+						start: '2018-01-01',
+						end: '2018-01-04',
+					},
+				},
+			],
+		})
+	).toStrictEqual({
+		lowClosed: true,
+		low: '@2018-01-01T',
+		highClosed: true,
+		high: '@2018-01-04T',
+	});
+});
+
+test("a parameter's Interval<System.Date> wins over a Period's Interval<System.DateTime>", () => {
+	expect(
+		extractor!.extract({
+			resourceType: 'Parameters',
+			parameter: [
+				{
+					name: 'return',
+					extension: [
+						{
+							url: 'http://hl7.org/fhir/StructureDefinition/cqf-cqlType',
+							valueString: 'Interval<System.Date>',
+						},
+					],
+					valuePeriod: {
+						extension: [
+							{
+								url: 'http://hl7.org/fhir/StructureDefinition/cqf-cqlType',
+								valueString: 'Interval<System.DateTime>',
+							},
+						],
+						start: '2018-01-01',
+						end: '2018-01-04',
+					},
+				},
+			],
+		})
+	).toStrictEqual({
+		lowClosed: true,
+		low: '@2018-01-01',
+		highClosed: true,
+		high: '@2018-01-04',
+	});
+});
+
 test('date interval strips an anchored time part from Period boundaries', () => {
 	expect(
 		extractor!.extract({

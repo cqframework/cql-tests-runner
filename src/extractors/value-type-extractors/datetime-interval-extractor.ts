@@ -52,6 +52,9 @@ export class DateTimeIntervalExtractor extends BaseExtractor {
 		// `2012-01-01T00:00:00-07:00` is indistinguishable from a DateTime interval that starts at
 		// midnight. The IG requires the extension on every CQL-valued result and says a value
 		// without it is the FHIR type, so an undeclared Period is read as Interval<DateTime>.
+		// The extension is read from the parameter only. Its context of use is ParameterDefinition,
+		// Parameters.parameter, Parameters.parameter.part and Extension, so one on the Period
+		// itself is not conformant and is ignored.
 		const format = BOUNDARY_FORMATS[declaredPointType(parameter) ?? 'DateTime'];
 
 		// Period boundaries are FHIR dateTimes, so a boundary coarser than seconds arrives
