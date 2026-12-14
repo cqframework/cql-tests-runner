@@ -134,6 +134,18 @@ function partsShape(parts: any[], type: CqlType | undefined): LevelShape {
 	return UNKNOWN_SHAPE;
 }
 
+const NESTED_LIST_KEYS: ReadonlySet<string> = new Set(['element']);
+const NO_KEYS: ReadonlySet<string> = new Set();
+
+/**
+ * The keys a level of parts may return bare when it has only one (see ValueMap): a nested
+ * list's `element`, unless the declared type says the parts are a tuple's fields, which keep
+ * their names even when there's one and it's called `element`.
+ */
+function unwrappablePartKeys(type: CqlType | undefined): ReadonlySet<string> {
+	return type?.fields !== undefined ? NO_KEYS : NESTED_LIST_KEYS;
+}
+
 /** The hint's singleton-list keys, overridden by what the declared types say. */
 function effectiveListKeys(hint: ReadonlySet<string>, shape: LevelShape): ReadonlySet<string> {
 	if (shape.lists.size === 0) return hint;
@@ -152,18 +164,25 @@ export class ResultExtractor {
 		this.extractors = extractors;
 	}
 
+	/**
+	 * @param unwrappableKeys — see ValueMap: undefined at the top level, and the keys
+	 *   {@link unwrappablePartKeys} gives for a level of parts.
+	 */
 	private _extractValues(
 		parameters: any[],
 		singletonListKeys: ReadonlySet<string>,
-		shape: LevelShape
+		shape: LevelShape,
+		unwrappableKeys?: ReadonlySet<string>
 	): ValueMap {
-		const values = new ValueMap(effectiveListKeys(singletonListKeys, shape));
+		const values = new ValueMap(effectiveListKeys(singletonListKeys, shape), unwrappableKeys);
 		for (const parameter of parameters) {
+			const contentType = shape.contentTypes.get(parameter);
 			const value = parameter.hasOwnProperty('part')
 				? this._extractValues(
 						parameter.part,
 						singletonListKeys,
-						partsShape(parameter.part, shape.contentTypes.get(parameter))
+						partsShape(parameter.part, contentType),
+						unwrappablePartKeys(contentType)
 					)
 				: this.extractors.extractValue(parameter);
 

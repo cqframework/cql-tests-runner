@@ -4,8 +4,9 @@
  * any other generic type (List, Interval, Choice).
  *
  * A Tuple type is accepted in CQL's own syntax, with braces (`Tuple { a System.Integer }`, and
- * `Tuple{}` for the empty tuple as Using CQL with FHIR spells it), and in the angle-bracket form
- * cql-execution sends (`Tuple<a System.Integer>`).
+ * `Tuple{}` for the empty tuple), and in the angle-bracket form cql-execution sends
+ * (`Tuple<a System.Integer>`). A CQL tuple type specifier has no colon between a field's name
+ * and its type, so `Tuple{X:System.Integer}` is rejected with a {@link CqlTypeSyntaxError}.
  */
 export type CqlType = {
 	name: string;
@@ -14,8 +15,22 @@ export type CqlType = {
 };
 
 /**
+ * A `cqf-cqlType` that is not a CQL type specifier, where the server has plainly attempted one:
+ * a colon after a tuple field's name, as in `Tuple{X:System.Integer}`. It is thrown, not
+ * treated as unreadable, so the test errors with this message instead of quietly falling back
+ * to the expected-output hint.
+ */
+export class CqlTypeSyntaxError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'CqlTypeSyntaxError';
+	}
+}
+
+/**
  * Parses a `cqf-cqlType` string. Returns `undefined` for anything it doesn't recognise, so
- * a caller treats an unreadable type the same as an undeclared one.
+ * a caller treats an unreadable type the same as an undeclared one, and throws a
+ * {@link CqlTypeSyntaxError} for a tuple field written with a colon.
  */
 export function parseCqlType(text: string): CqlType | undefined {
 	let position = 0;
@@ -53,6 +68,12 @@ export function parseCqlType(text: string): CqlType | undefined {
 				skipSpaces();
 				const field = identifier();
 				if (field === undefined) return undefined;
+				if (expect(':')) {
+					throw new CqlTypeSyntaxError(
+						`cqf-cqlType '${text}' is not a CQL type specifier: a tuple element is ` +
+							`written '${field} <type>', without a colon after '${field}'`
+					);
+				}
 				const type = parseType();
 				if (type === undefined) return undefined;
 				fields.set(field, type);
