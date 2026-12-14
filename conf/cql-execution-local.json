@@ -86,30 +86,6 @@
 				"reason": "Invalid Test: Expected output may be incorrect based on CQL 2.0 Decimal semantics: https://jira.hl7.org/browse/FHIR-59229"
 			},
 			{
-				"testsName": "CqlIntervalOperatorsTest",
-				"groupName": "ProperContains",
-				"testName": "TimeProperContainsFalse",
-				"reason": "Invalid Test: Wrong Expected Output for Properly Includes And Properly Included In for Boundary Values: https://github.com/cqframework/cql-tests/issues/152"
-			},
-			{
-				"testsName": "CqlIntervalOperatorsTest",
-				"groupName": "ProperContains",
-				"testName": "TimeProperContainsPrecisionFalse",
-				"reason": "Invalid Test: Wrong Expected Output for Properly Includes And Properly Included In for Boundary Values: https://github.com/cqframework/cql-tests/issues/152"
-			},
-			{
-				"testsName": "CqlIntervalOperatorsTest",
-				"groupName": "ProperIn",
-				"testName": "TimeProperInFalse",
-				"reason": "Invalid Test: Wrong Expected Output for Properly Includes And Properly Included In for Boundary Values: https://github.com/cqframework/cql-tests/issues/152"
-			},
-			{
-				"testsName": "CqlIntervalOperatorsTest",
-				"groupName": "ProperIn",
-				"testName": "TimeProperInPrecisionFalse",
-				"reason": "Invalid Test: Wrong Expected Output for Properly Includes And Properly Included In for Boundary Values: https://github.com/cqframework/cql-tests/issues/152"
-			},
-			{
 				"testsName": "CqlListOperatorsTest",
 				"groupName": "Sort",
 				"testName": "simpleSortAsc",
