@@ -3,6 +3,18 @@ import { TestRunner } from '../src/services/test-runner.js';
 import * as ResultsUtils from '../src/shared/results-utils.js';
 import * as ResultsShared from '../src/shared/results-shared.js';
 
+// The run-start probe of evaluation-request support makes its own requests; these tests count and
+// sequence fetch calls, so it is replaced with a fixed answer (it has its own tests).
+vi.mock('../src/shared/evaluation-request-probe', async orig => ({
+  ...(await orig<typeof import('../src/shared/evaluation-request-probe.js')>()),
+  probeEvaluationRequestSupport: vi.fn().mockResolvedValue({
+    defaultTimezoneOffset: 'Z',
+    timestampParameterHonored: null,
+    timezoneHeaderHonored: null,
+    serverTimezoneOffset: null,
+  }),
+}));
+
 vi.mock('../src/loaders/test-loader', () => ({
   TestLoader: { load: vi.fn().mockReturnValue([]) },
 }));
@@ -113,6 +125,63 @@ describe('RunTests filtering (TestRunner)', () => {
       failCount: 0,
       errorCount: 0,
     });
+  });
+
+  it('skips every test in a suite named without group or test', async () => {
+    const config = {
+      ...baseConfig,
+      Tests: { ...baseConfig.Tests, SkipList: [{ testsName: 'Suite1', reason: 'Whole suite' }] },
+    };
+
+    const results = await runner.runTests(config, { useAxios: false });
+    expect(results.results.map(r => [r.testStatus, r.skipMessage])).toEqual([
+      ['skip', 'Skipped by config: Whole suite'],
+      ['skip', 'Skipped by config: Whole suite'],
+    ]);
+    expect(fetchSpy).not.toHaveBeenCalledWith(expect.stringContaining('$cql'), expect.anything());
+  });
+
+  it('reports the test-level reason over a group-level one', async () => {
+    const config = {
+      ...baseConfig,
+      Tests: {
+        ...baseConfig.Tests,
+        SkipList: [
+          { testsName: 'Suite1', groupName: 'Group1', reason: 'Whole group' },
+          { testsName: 'Suite1', groupName: 'Group1', testName: 'Test2', reason: 'Just Test2' },
+        ],
+      },
+    };
+
+    const results = await runner.runTests(config, { useAxios: false });
+    const messages = Object.fromEntries(results.results.map(r => [r.testName, r.skipMessage]));
+    expect(messages).toEqual({
+      Test1: 'Skipped by config: Whole group',
+      Test2: 'Skipped by config: Just Test2',
+    });
+  });
+
+  it('runs every test in a group named in OnlyList', async () => {
+    const config = {
+      ...baseConfig,
+      Tests: { ...baseConfig.Tests, OnlyList: [{ testsName: 'Suite1', groupName: 'Group1' }] },
+    };
+
+    const results = await runner.runTests(config, { useAxios: false });
+    expect(results.results.map(r => r.testStatus)).toEqual(['pass', 'pass']);
+  });
+
+  it('skips tests outside a suite named in OnlyList', async () => {
+    const config = {
+      ...baseConfig,
+      Tests: { ...baseConfig.Tests, OnlyList: [{ testsName: 'Suite2' }] },
+    };
+
+    const results = await runner.runTests(config, { useAxios: false });
+    expect(results.results.map(r => [r.testStatus, r.skipMessage])).toEqual([
+      ['skip', 'Skipped by OnlyList filter'],
+      ['skip', 'Skipped by OnlyList filter'],
+    ]);
   });
 
   it('runs only tests in OnlyList (others skipped)', async () => {
@@ -369,6 +438,17 @@ describe('Library-style tests (TestRunner)', () => {
     capability: [],
   });
 
+  // A negative test: no output, so no define is named and the engine is expected to error.
+  const negativeLibraryResult = () => ({
+    ...libraryResult(),
+    testName: 'AmbiguousOverload',
+    expression: '',
+    expected: undefined,
+    invalid: 'semantic',
+  });
+
+  let nextResult: () => any = libraryResult;
+
   beforeEach(() => {
     fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue({
       status: 200,
@@ -376,7 +456,7 @@ describe('Library-style tests (TestRunner)', () => {
     } as Response);
     vi.spyOn(ResultsUtils, 'resultsEqual').mockReturnValue(true);
     vi.mocked(ResultsShared.generateEmptyResults).mockImplementationOnce(async () => [
-      [libraryResult()],
+      [nextResult()],
     ]);
     vi.mocked(ResultsShared.generateParametersResource).mockClear();
     runner = new TestRunner();
@@ -384,6 +464,44 @@ describe('Library-style tests (TestRunner)', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    nextResult = libraryResult;
+  });
+
+  const evaluateConfig = {
+    ...baseConfig,
+    FhirServer: { ...baseConfig.FhirServer, CqlOperation: '$evaluate' },
+  };
+
+  it('passes a negative library-style test when the engine reports an error', async () => {
+    nextResult = negativeLibraryResult;
+    fetchSpy.mockImplementation(async (url: any) =>
+      String(url).endsWith('/Library/$evaluate')
+        ? ({
+            status: 400,
+            json: () => Promise.resolve({ resourceType: 'OperationOutcome', issue: [] }),
+          } as Response)
+        : ({ status: 200, json: () => Promise.resolve({}) } as Response)
+    );
+
+    const results = await runner.runTests(evaluateConfig, { useAxios: false });
+
+    expect(results.results[0].testStatus).toBe('pass');
+    expect(ResultsShared.generateParametersResource).toHaveBeenCalledWith(
+      expect.objectContaining({ expression: '', invalid: 'semantic' }),
+      '$evaluate',
+      'https://hl7.org/fhir/uv/cql/Library/SimpleOverloadMatching|1.0.0',
+      // Build.CqlFileVersion, defaulted because baseConfig leaves it unset.
+      '1.0.0',
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+    );
+  });
+
+  it('fails a negative library-style test when the library evaluates', async () => {
+    nextResult = negativeLibraryResult;
+
+    const results = await runner.runTests(evaluateConfig, { useAxios: false });
+
+    expect(results.results[0].testStatus).toBe('fail');
   });
 
   it('skips a library-style test when the server is configured for $cql', async () => {
@@ -418,7 +536,10 @@ describe('Library-style tests (TestRunner)', () => {
     expect(ResultsShared.generateParametersResource).toHaveBeenCalledWith(
       expect.objectContaining({ expression: 'output' }),
       '$evaluate',
-      'https://hl7.org/fhir/uv/cql/Library/SimpleOverloadMatching|1.0.0'
+      'https://hl7.org/fhir/uv/cql/Library/SimpleOverloadMatching|1.0.0',
+      // Build.CqlFileVersion, defaulted because baseConfig leaves it unset.
+      '1.0.0',
+      expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
     );
 
     // The library is published before evaluation and removed afterwards.
