@@ -20,12 +20,6 @@
     "ResultsPath": "./local_results",
     "SkipList": [
       {
-        "testsName": "CqlAggregateTest",
-        "groupName": "AggregateTests",
-        "testName": "RolledOutIntervals",
-        "reason": "CQLtoELM - Could not resolve identifier MedicationRequestIntervals in the current library"
-      },
-      {
         "testsName": "CqlDateTimeOperatorsTest",
         "groupName": "DateTimeComponentFrom",
         "testName": "DateTimeComponentFromTimezone",
