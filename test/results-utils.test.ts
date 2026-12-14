@@ -709,3 +709,31 @@ test('normalization preserves interval metadata through resultsEqual', () => {
 		)
 	).toBe(false);
 });
+
+test('an expected number only equals a number', () => {
+	expect(resultsEqual(2, 2)).toBe(true);
+	expect(resultsEqual(0.1 + 0.2, 0.3)).toBe(true);
+	expect(resultsEqual(2, 3)).toBe(false);
+
+	// Subtraction would coerce each of these to a number equal to the expected one.
+	expect(resultsEqual(0, null)).toBe(false);
+	expect(resultsEqual(0, false)).toBe(false);
+	expect(resultsEqual(0, '')).toBe(false);
+	expect(resultsEqual(0, [])).toBe(false);
+	expect(resultsEqual(1, true)).toBe(false);
+	expect(resultsEqual(2, '2')).toBe(false);
+	expect(resultsEqual(2, [2])).toBe(false);
+	expect(resultsEqual(2, undefined)).toBe(false);
+});
+
+test('a singleton numeric list does not equal the bare number either way', () => {
+	expect(resultsEqual([2], 2)).toBe(false);
+	expect(resultsEqual(2, [2])).toBe(false);
+	expect(resultsEqual([2], [2])).toBe(true);
+});
+
+test('numbers inside lists and tuples are compared strictly', () => {
+	expect(resultsEqual([1, 2], [1, '2'])).toBe(false);
+	expect(resultsEqual({ a: 0 }, { a: null })).toBe(false);
+	expect(resultsEqual({ a: 1 }, { a: 1 })).toBe(true);
+});
