@@ -603,7 +603,7 @@ test('period with Interval<System.Time> cqlType yields time literals', () => {
 						},
 					],
 					valuePeriod: {
-						start: '0001-01-01T00:00:00.000',
+						start: '0001-01-01T01:00:00.000',
 						end: '0001-01-01T23:59:59.599',
 					},
 				},
@@ -611,7 +611,7 @@ test('period with Interval<System.Time> cqlType yields time literals', () => {
 		})
 	).toStrictEqual({
 		lowClosed: true,
-		low: '@T00:00:00.000',
+		low: '@T01:00:00.000',
 		highClosed: true,
 		high: '@T23:59:59.599',
 	});
@@ -631,7 +631,7 @@ test('time interval cqlType matches without the System prefix and strips offsets
 						},
 					],
 					valuePeriod: {
-						start: '0001-01-01T00:00:00.000+00:00',
+						start: '0001-01-01T01:00:00.000+00:00',
 						end: '0001-01-01T23:59:59.599Z',
 					},
 				},
@@ -639,7 +639,7 @@ test('time interval cqlType matches without the System prefix and strips offsets
 		})
 	).toStrictEqual({
 		lowClosed: true,
-		low: '@T00:00:00.000',
+		low: '@T01:00:00.000',
 		highClosed: true,
 		high: '@T23:59:59.599',
 	});
@@ -868,7 +868,7 @@ test('singleton list of time intervals yields time-literal boundaries', () => {
 							},
 						],
 						valuePeriod: {
-							start: '0001-01-01T00:00:00.000+00:00',
+							start: '0001-01-01T01:00:00.000+00:00',
 							end: '0001-01-01T23:59:59.599Z',
 						},
 					},
@@ -879,7 +879,7 @@ test('singleton list of time intervals yields time-literal boundaries', () => {
 	).toStrictEqual([
 		{
 			lowClosed: true,
-			low: '@T00:00:00.000',
+			low: '@T01:00:00.000',
 			highClosed: true,
 			high: '@T23:59:59.599',
 		},
@@ -906,12 +906,14 @@ test('list of datetime intervals yields datetime-literal boundaries', () => {
 				},
 			],
 		})
-	).toStrictEqual({
-		lowClosed: true,
-		low: '@2025-01-01T00:00:00-05:00',
-		highClosed: true,
-		high: '@2025-12-31T00:00:00-05:00',
-	});
+	).toStrictEqual([
+		{
+			lowClosed: true,
+			low: '@2025-01-01T00:00:00-05:00',
+			highClosed: true,
+			high: '@2025-12-31T00:00:00-05:00',
+		},
+	]);
 });
 
 test('code response check', () => {
@@ -1247,6 +1249,58 @@ test('integer interval response check (typed by the cqlType extension)', () => {
 	expect(getIntervalMeta(result)).toStrictEqual({ pointType: 'Integer' });
 });
 
+// cqf-cqlType's context of use is ParameterDefinition, Parameters.parameter,
+// Parameters.parameter.part and Extension: not a Range. One on the Range is ignored, so the
+// Range is read as an Interval<Quantity>, and a numeric interval test fails as it should.
+test('a cqlType extension on the Range itself is ignored', () => {
+	const result = extractRange({
+		extension: [{ url: CQL_TYPE_URL, valueString: 'Interval<System.Integer>' }],
+		low: { value: 5 },
+		high: { value: 10 },
+	});
+	expect(result).toStrictEqual({
+		lowClosed: true,
+		low: { value: 5, unit: null },
+		highClosed: true,
+		high: { value: 10, unit: null },
+	});
+	expect(getIntervalMeta(result)).toBeUndefined();
+});
+
+test('a Decimal cqlType on the Range is ignored, whatever precision the boundaries carry', () => {
+	const result = extractRange({
+		extension: [{ url: CQL_TYPE_URL, valueString: 'Interval<System.Decimal>' }],
+		low: { value: 1.0, _value: { extension: [{ url: PRECISION_URL, valueInteger: 1 }] } },
+		high: { value: 1.3, _value: { extension: [{ url: PRECISION_URL, valueInteger: 1 }] } },
+	});
+	expect(result).toStrictEqual({
+		lowClosed: true,
+		low: { value: 1.0, unit: null },
+		highClosed: true,
+		high: { value: 1.3, unit: null },
+	});
+	expect(getIntervalMeta(result)).toBeUndefined();
+});
+
+test("the parameter's cqlType decides, whatever type the Range carries", () => {
+	const range = (type: string) => ({
+		extension: [{ url: CQL_TYPE_URL, valueString: type }],
+		low: { value: 5 },
+		high: { value: 10 },
+	});
+	const integer = extractRange(range('Interval<System.Quantity>'), [
+		{ url: CQL_TYPE_URL, valueString: 'Interval<System.Integer>' },
+	]);
+	expect(integer).toStrictEqual({ lowClosed: true, low: 5, highClosed: true, high: 10 });
+	expect(getIntervalMeta(integer)).toStrictEqual({ pointType: 'Integer' });
+
+	const quantity = extractRange(range('Interval<System.Integer>'), [
+		{ url: CQL_TYPE_URL, valueString: 'Interval<System.Quantity>' },
+	]);
+	expect(getIntervalMeta(quantity)).toBeUndefined();
+	expect(quantity.low).toStrictEqual({ value: 5, unit: null });
+});
+
 test('integer uncertainty range uses its scalar declared point type', () => {
 	const result = extractRange(
 		{
@@ -1463,13 +1517,16 @@ test('list of quantity intervals is not treated as numeric', () => {
 		},
 		[{ url: CQL_TYPE_URL, valueString: 'List<Interval<System.Quantity>>' }]
 	);
-	expect(result).toStrictEqual({
-		lowClosed: true,
-		low: { value: 1, unit: '1' },
-		highClosed: true,
-		high: { value: 2, unit: '1' },
-	});
-	expect(getIntervalMeta(result)).toBeUndefined();
+	// A one-element list: the declared List type keeps it a list (issue #150).
+	expect(result).toStrictEqual([
+		{
+			lowClosed: true,
+			low: { value: 1, unit: '1' },
+			highClosed: true,
+			high: { value: 2, unit: '1' },
+		},
+	]);
+	expect(getIntervalMeta(result[0])).toBeUndefined();
 });
 
 test.each(['System.Quantity', 'List<System.Quantity>'])(
@@ -1482,13 +1539,16 @@ test.each(['System.Quantity', 'List<System.Quantity>'])(
 			},
 			[{ url: CQL_TYPE_URL, valueString: declaredType }]
 		);
-		expect(result).toStrictEqual({
+		const range = {
 			lowClosed: true,
 			low: { value: 1, unit: '1' },
 			highClosed: true,
 			high: { value: 2, unit: '1' },
-		});
-		expect(getIntervalMeta(result)).toBeUndefined();
+		};
+		// A declared List type keeps the single range a one-element list (issue #150).
+		const isList = declaredType.startsWith('List<');
+		expect(result).toStrictEqual(isList ? [range] : range);
+		expect(getIntervalMeta(isList ? result[0] : result)).toBeUndefined();
 	}
 );
 

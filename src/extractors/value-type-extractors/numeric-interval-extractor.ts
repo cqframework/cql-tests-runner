@@ -1,51 +1,12 @@
 import { BaseExtractor } from '../base-extractor.js';
 import {
 	declaredCqlType,
+	declaredDecimalPlaces,
+	isNumericExtreme,
 	numericIntervalPointTypeOf,
 	setIntervalMeta,
 } from '../../shared/interval-utils.js';
 import type { IntervalMeta, IntervalPointType } from '../../shared/interval-utils.js';
-
-const PRECISION_URL = 'http://hl7.org/fhir/StructureDefinition/quantity-precision';
-
-function precisionExtension(extensions: any): number | undefined {
-	if (!Array.isArray(extensions)) {
-		return undefined;
-	}
-	const extension = extensions.find(
-		(e: any) => e !== null && typeof e === 'object' && e.url === PRECISION_URL
-	);
-	return extension !== undefined && typeof extension.valueInteger === 'number'
-		? extension.valueInteger
-		: undefined;
-}
-
-/**
- * Decimal places declared for a boundary: the quantity-precision extension on the
- * Quantity itself (as in the FHIR-56226 example) or on Quantity.value as a primitive
- * extension, falling back to the digits of a string-encoded value.
- */
-function precisionOf(quantity: any): number | undefined {
-	const declared =
-		precisionExtension(quantity.extension) ??
-		precisionExtension(
-			quantity._value !== null && typeof quantity._value === 'object'
-				? quantity._value.extension
-				: undefined
-		);
-	if (declared !== undefined) {
-		return declared;
-	}
-
-	if (typeof quantity.value === 'string') {
-		const separator = quantity.value.indexOf('.');
-		if (separator >= 0) {
-			return quantity.value.length - separator - 1;
-		}
-	}
-
-	return undefined;
-}
 
 const INTEGER_LITERAL = /^[+-]?\d+$/;
 
@@ -98,7 +59,10 @@ export class NumericIntervalExtractor extends BaseExtractor {
 		}
 
 		// The cqlType extension is required and authoritative: without a numeric scalar or
-		// interval type this range is not ours, whatever its boundaries look like.
+		// interval type this range is not ours, whatever its boundaries look like. It is read
+		// from the parameter only. The extension's context of use is ParameterDefinition,
+		// Parameters.parameter, Parameters.parameter.part and Extension, so one on the Range
+		// itself is not conformant and is ignored, and the Range is read as a Quantity interval.
 		const declaredType = declaredCqlType(parameter);
 		const pointType =
 			declaredType !== undefined ? numericIntervalPointTypeOf(declaredType) : undefined;
@@ -109,22 +73,32 @@ export class NumericIntervalExtractor extends BaseExtractor {
 		const lowQuantity = range.hasOwnProperty('low') ? range.low : undefined;
 		const highQuantity = range.hasOwnProperty('high') ? range.high : undefined;
 
-		const low = lowQuantity !== undefined ? boundaryValue(lowQuantity, pointType) : null;
-		const high = highQuantity !== undefined ? boundaryValue(highQuantity, pointType) : null;
+		let low = lowQuantity !== undefined ? boundaryValue(lowQuantity, pointType) : null;
+		let high = highQuantity !== undefined ? boundaryValue(highQuantity, pointType) : null;
+
+		// See interval-utils for the boundary mapping. A boundary with no value is unknown (open
+		// null). A boundary at the minimum (low) or maximum (high) of the point type, at its
+		// declared precision, is a closed null.
+		const lowClosed = low !== null;
+		const highClosed = high !== null;
+		const lowPlaces = declaredDecimalPlaces(lowQuantity);
+		const highPlaces = declaredDecimalPlaces(highQuantity);
+		if (low !== null && isNumericExtreme(lowQuantity.value, pointType, 'min', lowPlaces)) low = null;
+		if (high !== null && isNumericExtreme(highQuantity.value, pointType, 'max', highPlaces)) high = null;
 
 		const result = {
-			lowClosed: low !== null,
+			lowClosed: lowClosed,
 			low: low,
-			highClosed: high !== null,
+			highClosed: highClosed,
 			high: high,
 		};
 
 		const meta: IntervalMeta = { pointType: pointType };
-		const lowPrecision = low !== null ? precisionOf(lowQuantity) : undefined;
+		const lowPrecision = low !== null ? lowPlaces : undefined;
 		if (lowPrecision !== undefined) {
 			meta.lowPrecision = lowPrecision;
 		}
-		const highPrecision = high !== null ? precisionOf(highQuantity) : undefined;
+		const highPrecision = high !== null ? highPlaces : undefined;
 		if (highPrecision !== undefined) {
 			meta.highPrecision = highPrecision;
 		}

@@ -1,11 +1,13 @@
+import type { InvalidKind, ResultInvalidKind } from '../shared/invalid-utils.js';
+
 export interface TestExpression {
 	text: string;
-	invalid: 'false' | 'true' | 'semantic';
+	invalid: InvalidKind;
 }
 
 export interface TestLibrary {
 	text: string;
-	invalid: 'false' | 'true' | 'semantic';
+	invalid: InvalidKind;
 }
 
 export interface TestOutput {
@@ -42,6 +44,10 @@ export interface Test {
 	/** One <capability> element parses to a bare object; two or more to an array. */
 	capability?: CapabilityKV | CapabilityKV[];
 	output?: string | TestOutput | string[] | TestOutput[];
+	/** The evaluation request timestamp the test runs at (cqframework/cql-tests#28). */
+	evaluationDateTime?: string;
+	/** The timezone offset the test runs in, when only the offset matters (cql-tests#28). */
+	evaluationTimezoneOffset?: string;
 }
 
 export interface TestGroup {
@@ -89,13 +95,17 @@ export interface InternalTestResult {
 	testName: string;
 	testVersion?: string;
 	testVersionTo?: string;
-	invalid?: 'false' | 'true' | 'semantic' | 'undefined';
+	invalid?: ResultInvalidKind;
 	expression: string;
 	// For library-style tests: the full CQL library source, sent to Library/$evaluate wrapped as
 	// a FHIR Library resource. (For these tests, `expression` holds the name of the define whose
 	// result is compared.)
 	library?: string;
 	capability?: CapabilityKV[];
+	evaluationDateTime?: string;
+	evaluationTimezoneOffset?: string;
+	/** The evaluation request timestamp actually sent to the server. */
+	evaluationTimestamp?: string;
 }
 
 // Schema-compliant TestResult type (strictly matches cql-test-results.schema.json)
@@ -113,7 +123,8 @@ export interface TestResult {
 	testsName: string;
 	groupName: string;
 	testName: string;
-	invalid?: 'false' | 'true' | 'semantic';
+	invalid?: InvalidKind;
 	capabilities?: CapabilityKV[];
 	expression: string;
+	evaluationTimestamp?: string;
 }
