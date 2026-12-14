@@ -1185,6 +1185,58 @@ test('integer interval response check (typed by the cqlType extension)', () => {
 	expect(getIntervalMeta(result)).toStrictEqual({ pointType: 'Integer' });
 });
 
+// cqf-cqlType's context of use is ParameterDefinition, Parameters.parameter,
+// Parameters.parameter.part and Extension: not a Range. One on the Range is ignored, so the
+// Range is read as an Interval<Quantity>, and a numeric interval test fails as it should.
+test('a cqlType extension on the Range itself is ignored', () => {
+	const result = extractRange({
+		extension: [{ url: CQL_TYPE_URL, valueString: 'Interval<System.Integer>' }],
+		low: { value: 5 },
+		high: { value: 10 },
+	});
+	expect(result).toStrictEqual({
+		lowClosed: true,
+		low: { value: 5, unit: null },
+		highClosed: true,
+		high: { value: 10, unit: null },
+	});
+	expect(getIntervalMeta(result)).toBeUndefined();
+});
+
+test('a Decimal cqlType on the Range is ignored, whatever precision the boundaries carry', () => {
+	const result = extractRange({
+		extension: [{ url: CQL_TYPE_URL, valueString: 'Interval<System.Decimal>' }],
+		low: { value: 1.0, _value: { extension: [{ url: PRECISION_URL, valueInteger: 1 }] } },
+		high: { value: 1.3, _value: { extension: [{ url: PRECISION_URL, valueInteger: 1 }] } },
+	});
+	expect(result).toStrictEqual({
+		lowClosed: true,
+		low: { value: 1.0, unit: null },
+		highClosed: true,
+		high: { value: 1.3, unit: null },
+	});
+	expect(getIntervalMeta(result)).toBeUndefined();
+});
+
+test("the parameter's cqlType decides, whatever type the Range carries", () => {
+	const range = (type: string) => ({
+		extension: [{ url: CQL_TYPE_URL, valueString: type }],
+		low: { value: 5 },
+		high: { value: 10 },
+	});
+	const integer = extractRange(range('Interval<System.Quantity>'), [
+		{ url: CQL_TYPE_URL, valueString: 'Interval<System.Integer>' },
+	]);
+	expect(integer).toStrictEqual({ lowClosed: true, low: 5, highClosed: true, high: 10 });
+	expect(getIntervalMeta(integer)).toStrictEqual({ pointType: 'Integer' });
+
+	const quantity = extractRange(range('Interval<System.Integer>'), [
+		{ url: CQL_TYPE_URL, valueString: 'Interval<System.Quantity>' },
+	]);
+	expect(getIntervalMeta(quantity)).toBeUndefined();
+	expect(quantity.low).toStrictEqual({ value: 5, unit: null });
+});
+
 test('integer uncertainty range uses its scalar declared point type', () => {
 	const result = extractRange(
 		{

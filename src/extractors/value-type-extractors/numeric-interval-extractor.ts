@@ -59,7 +59,10 @@ export class NumericIntervalExtractor extends BaseExtractor {
 		}
 
 		// The cqlType extension is required and authoritative: without a numeric scalar or
-		// interval type this range is not ours, whatever its boundaries look like.
+		// interval type this range is not ours, whatever its boundaries look like. It is read
+		// from the parameter only. The extension's context of use is ParameterDefinition,
+		// Parameters.parameter, Parameters.parameter.part and Extension, so one on the Range
+		// itself is not conformant and is ignored, and the Range is read as a Quantity interval.
 		const declaredType = declaredCqlType(parameter);
 		const pointType =
 			declaredType !== undefined ? numericIntervalPointTypeOf(declaredType) : undefined;
