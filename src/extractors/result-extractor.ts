@@ -8,6 +8,7 @@ import {
 	type IntervalPointType,
 } from '../shared/interval-utils.js';
 import { listElementType, parseCqlType, type CqlType } from '../shared/cql-type.js';
+import { isEmptyListMarker } from './null-empty-extractor.js';
 
 export type ExtractOptions = {
 	/** Keys that keep a single value as a one-element array after collapse. */
@@ -63,11 +64,26 @@ const UNKNOWN_SHAPE: LevelShape = { lists: new Map(), contentTypes: new Map() };
 /**
  * True when the declared type can't settle the shape of a list level (the `return`s of a
  * response, or the `element` parts of a nested list): a lone entry with no value. That's how
- * an empty list, a null list and a list holding one null all come over (on cql-execution's
- * wire `Tail(null)` and `{null}` are identical), so the shape is left to the hint.
+ * a null list and a list holding one null both come over (on cql-execution's wire `Tail(null)`
+ * and `{null}` are identical), so the shape is left to the hint. An empty list is not
+ * ambiguous: see {@link emptyListShape}.
  */
 function listLevelIsAmbiguous(entries: any[]): boolean {
 	return entries.length === 1 && !hasValue(entries[0]);
+}
+
+/**
+ * The shape of a list level that is an empty list, or undefined when it isn't one. Using CQL with
+ * FHIR represents an empty list as a single entry carrying `cqf-isEmptyList`, in the place where
+ * the list's elements would otherwise be (issue #157). So a lone `return` carrying it is an empty
+ * result, `{}` even when the declared type is `List<List<T>>`, and a lone `element` part carrying
+ * it is an empty nested list: `{ { } }` is a `return` whose one part is such an `element`. The
+ * entry's value is already `[]`, so the key must not wrap it again, whatever the hint says.
+ */
+function emptyListShape(entries: any[], key: string): LevelShape | undefined {
+	return entries.length === 1 && isEmptyListMarker(entries[0])
+		? { lists: new Map([[key, false]]), contentTypes: new Map() }
+		: undefined;
 }
 
 /**
@@ -80,6 +96,8 @@ function listLevelIsAmbiguous(entries: any[]): boolean {
  */
 function topLevelShape(parameters: any[]): LevelShape {
 	const returns = parameters.filter((p: any) => p?.name === 'return');
+	const empty = emptyListShape(returns, 'return');
+	if (empty !== undefined) return empty;
 	if (returns.length === 0 || listLevelIsAmbiguous(returns)) return UNKNOWN_SHAPE;
 
 	const declared = returns.map((p: any) => declaredCqlType(p));
@@ -111,6 +129,10 @@ function topLevelShape(parameters: any[]): LevelShape {
  * parts of a `List<T>` are `element`s of type T, and the parts of a Tuple are its fields.
  */
 function partsShape(parts: any[], type: CqlType | undefined): LevelShape {
+	if (type?.fields === undefined) {
+		const empty = emptyListShape(parts, 'element');
+		if (empty !== undefined && parts[0]?.name === 'element') return empty;
+	}
 	const elementType = listElementType(type);
 	if (elementType !== undefined) {
 		const elements = parts.filter((p: any) => p?.name === 'element');
@@ -134,6 +156,18 @@ function partsShape(parts: any[], type: CqlType | undefined): LevelShape {
 	return UNKNOWN_SHAPE;
 }
 
+const NESTED_LIST_KEYS: ReadonlySet<string> = new Set(['element']);
+const NO_KEYS: ReadonlySet<string> = new Set();
+
+/**
+ * The keys a level of parts may return bare when it has only one (see ValueMap): a nested
+ * list's `element`, unless the declared type says the parts are a tuple's fields, which keep
+ * their names even when there's one and it's called `element`.
+ */
+function unwrappablePartKeys(type: CqlType | undefined): ReadonlySet<string> {
+	return type?.fields !== undefined ? NO_KEYS : NESTED_LIST_KEYS;
+}
+
 /** The hint's singleton-list keys, overridden by what the declared types say. */
 function effectiveListKeys(hint: ReadonlySet<string>, shape: LevelShape): ReadonlySet<string> {
 	if (shape.lists.size === 0) return hint;
@@ -152,18 +186,25 @@ export class ResultExtractor {
 		this.extractors = extractors;
 	}
 
+	/**
+	 * @param unwrappableKeys — see ValueMap: undefined at the top level, and the keys
+	 *   {@link unwrappablePartKeys} gives for a level of parts.
+	 */
 	private _extractValues(
 		parameters: any[],
 		singletonListKeys: ReadonlySet<string>,
-		shape: LevelShape
+		shape: LevelShape,
+		unwrappableKeys?: ReadonlySet<string>
 	): ValueMap {
-		const values = new ValueMap(effectiveListKeys(singletonListKeys, shape));
+		const values = new ValueMap(effectiveListKeys(singletonListKeys, shape), unwrappableKeys);
 		for (const parameter of parameters) {
+			const contentType = shape.contentTypes.get(parameter);
 			const value = parameter.hasOwnProperty('part')
 				? this._extractValues(
 						parameter.part,
 						singletonListKeys,
-						partsShape(parameter.part, shape.contentTypes.get(parameter))
+						partsShape(parameter.part, contentType),
+						unwrappablePartKeys(contentType)
 					)
 				: this.extractors.extractValue(parameter);
 

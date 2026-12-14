@@ -78,35 +78,48 @@ function isDataAbsent(extension: any): boolean {
 }
 
 /**
+ * The result an absence marker declares: `null`, `[]` for an empty list or `{}` for an empty
+ * tuple, or `undefined` when the parameter carries a value or no marker the IG defines.
+ */
+function absentValue(parameter: any): null | [] | {} | undefined {
+	if (parameter === null || typeof parameter !== 'object' || carriesValue(parameter)) {
+		return undefined;
+	}
+
+	const element = parameter[markerElement(parameter)];
+	if (element === null || typeof element !== 'object' || !Array.isArray(element.extension)) {
+		return undefined;
+	}
+
+	// First match wins, preserving the previous behaviour for an element that somehow
+	// declares more than one of these.
+	for (const extension of element.extension) {
+		if (isDataAbsent(extension)) {
+			return null;
+		}
+		if (isMarker(extension, IS_EMPTY_LIST_URL)) {
+			return [];
+		}
+		if (isMarker(extension, IS_EMPTY_TUPLE_URL)) {
+			return {};
+		}
+	}
+
+	return undefined;
+}
+
+/** True when the parameter (or part) is an empty list: no value, and `cqf-isEmptyList`. */
+export function isEmptyListMarker(parameter: any): boolean {
+	return Array.isArray(absentValue(parameter));
+}
+
+/**
  * Extracts the results FHIR has no value for: a CQL null, an empty list and an empty tuple, each
  * declared by an extension on the value element rather than by a value. A marker anywhere else,
  * including on the parameter itself, is not an encoding the IG defines and is not read.
  */
 export class NullEmptyExtractor extends BaseExtractor {
 	protected _process(parameter: any): any {
-		if (parameter === null || typeof parameter !== 'object' || carriesValue(parameter)) {
-			return undefined;
-		}
-
-		const element = parameter[markerElement(parameter)];
-		if (element === null || typeof element !== 'object' || !Array.isArray(element.extension)) {
-			return undefined;
-		}
-
-		// First match wins, preserving the previous behaviour for an element that somehow
-		// declares more than one of these.
-		for (const extension of element.extension) {
-			if (isDataAbsent(extension)) {
-				return null;
-			}
-			if (isMarker(extension, IS_EMPTY_LIST_URL)) {
-				return [];
-			}
-			if (isMarker(extension, IS_EMPTY_TUPLE_URL)) {
-				return {};
-			}
-		}
-
-		return undefined;
+		return absentValue(parameter);
 	}
 }
