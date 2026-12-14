@@ -85,40 +85,80 @@ actually does; the schema is the place to look for the exact types and required 
 | --- | --- | --- | --- |
 | `CqlFileVersion` | yes | `1.0.0` | The version literal written into the `library` declaration of each `.cql` file produced by the `build-cql` command — `CqlFileVersion: "1.0.0"` yields `library CqlAggregateTest version '1.0.0'`. Use plain semantic versioning. With `CqlOperation: "$evaluate"`, the runner also requests each generated library by this version (`.../Library/CqlAggregateTest|1.0.0`), so it must match the version of the libraries loaded on the server — rebuild and reload them after changing it. It has no effect with `$cql`, and is unrelated to the CQL language version (see `CqlVersion`). |
 | `CqlOutputPath` | yes | `./cql` | Directory `build-cql` writes generated `.cql` files to. The `build-cql` CLI output argument takes precedence. |
-| `CqlVersion` | no | `1.5` | The CQL language version the target engine implements. Drives version gating: tests carrying a `version`/`versionTo` outside this are skipped rather than run (for example the CQL 2.0 `Slice` tests are skipped against a 1.5 engine). Declared here, **not** detected from the server — see [Engine and version reporting](#engine-and-version-reporting). |
+| `CqlVersion` | no | `1.5` | The CQL language version the target engine implements. Drives version gating: tests carrying a `version`/`versionTo` outside this are skipped rather than run (for example the CQL 2.0 `Slice` tests are skipped against a 1.5 engine). Taken from the server instead when its `CapabilityStatement` declares a supported CQL version — see [Engine and version reporting](#engine-and-version-reporting). |
 | `testsRunDescription` | no | — (see note) | Free-text label for the run, copied into the results report. |
 | `cqlTranslator` | no | `Unknown` (see note) | Name of the translator under test. Recorded in the results report only. |
 | `cqlTranslatorVersion` | no | `Unknown` (see note) | Version of the translator. Recorded in the results report only. |
 | `cqlEngine` | no | `Unknown` (see note) | Name of the engine under test. Recorded in the results report only. |
 | `cqlEngineVersion` | no | `Unknown` (see note) | Version of the engine. Recorded in the results report only. |
+| `CapabilityVersionExtensions` | no | — | Extension urls under which the target server publishes the values above, so they can be read from its `CapabilityStatement` instead of taken from here. `cqlVersion` defaults to the registered `cqf-supportedCqlVersion`; the other four have no registered extension and are read only if configured — see [Engine and version reporting](#engine-and-version-reporting). |
 
 Note: the defaults above apply to the CLI. When a configuration is submitted through the server or MCP endpoints, `testsRunDescription`, `cqlTranslator`, `cqlTranslatorVersion`, `cqlEngine` and `cqlEngineVersion` default to `No configuration provided` instead.
 
 ##### Engine and version reporting
 
-`CqlVersion`, `cqlTranslator`, `cqlTranslatorVersion`, `cqlEngine` and `cqlEngineVersion` are all
-**declared in the configuration file** — the runner does not discover them from the server under
-test. `CqlVersion` is the one with behavioural consequence (it drives version gating); the other
-four are provenance recorded in the results report. A wrong value is not detected, so keep them
-accurate for the server you are pointing at.
+At the start of a run the runner reads the target server's `CapabilityStatement` from
+`{BaseUrl}/metadata`. Where the server declares a value about its own CQL implementation, that is
+preferred; anything it does not declare falls back to the configuration file. Which source was used
+is logged.
 
-The runner does not currently read the target server's `CapabilityStatement` for any of this.
-`CQLEngine.fetch()` will `GET {baseUrl}/metadata` and retain the response, but it is not called
-from anywhere and nothing parses versions out of it.
+`CqlVersion` is the one with behavioural consequence — it drives version gating. The other four
+(`cqlTranslator`, `cqlTranslatorVersion`, `cqlEngine`, `cqlEngineVersion`) are provenance recorded
+in the results report. A wrong configured value is not detected, so keep them accurate for the
+server you are pointing at.
 
-Detection would also not help against the servers currently used: a `CapabilityStatement` has no
-element for a CQL language, translator or engine version, so a server would have to supply them by
-extension. HAPI FHIR 8.10.0 declares no such extension — it reports
+**CQL version.** The Using CQL with FHIR IG's
+[CQL CapabilityStatement profile](https://hl7.org/fhir/uv/cql/StructureDefinition-cql-capabilitystatement.html)
+declares the supported CQL versions with the
+[`cqf-supportedCqlVersion`](https://hl7.org/fhir/extensions/StructureDefinition-cqf-supportedCqlVersion.html)
+extension on `CapabilityStatement.rest` (a `valueString`, repeated once per version, for example
+`"1.5"` or `"1.5.3"`). The runner reads it with no configuration. If several versions are declared,
+tests are gated at the highest. If it differs from a configured `CqlVersion`, the server's value is
+used and a warning is logged.
+
+**Engine and translator.** No extension is registered for the engine or translator name or
+version, so the runner guesses at none. For a server that publishes them under its own extensions,
+point `Build.CapabilityVersionExtensions` at those urls:
+
+```jsonc
+"Build": {
+  "CqlVersion": "1.5",
+  "cqlEngineVersion": "5.8.0",
+  // Only needed for a server that publishes these; omit it otherwise.
+  "CapabilityVersionExtensions": {
+    "cqlEngineVersion": "http://example.org/fhir/StructureDefinition/our-engine-version"
+  }
+}
+```
+
+Each key is optional, and any of `cqlVersion`, `cqlEngine`, `cqlEngineVersion`, `cqlTranslator` and
+`cqlTranslatorVersion` may be given a url (a `cqlVersion` url replaces `cqf-supportedCqlVersion`).
+A url is looked for on the `rest` entry and on the `CapabilityStatement` itself, taking
+`valueString` or `valueCode`.
+
+**In practice, expect the fallback.** HAPI FHIR 9.0.0 declares none of these; it reports only
 
 ```json
 { "fhirVersion": "4.0.1",
-  "software": { "name": "HAPI FHIR Server", "version": "8.10.0" } }
+  "software": { "name": "HAPI FHIR Server", "version": "9.0.0" } }
 ```
 
-`software.version` is the **FHIR server** version, not the CQL engine version — reading it as one
-would silently record the wrong engine version and, if applied to `CqlVersion`, change which tests
-are gated. What a `CapabilityStatement` *does* declare is which operations a server supports
-(`$cql`, `Library/$evaluate`), which is useful for verifying `CqlOperation` before a run.
+and the run logs
+
+```
+The server declares no CQL version (cqf-supportedCqlVersion) or configured version extension; using the configured values.
+```
+
+`software.name`/`software.version` are reported separately as **FHIR server** provenance and are
+deliberately never used as the CQL engine's identity: the FHIR server (HAPI 9.0.0) is a different
+product from the CQL engine it hosts. Substituting one for the other would record a wrong engine
+version and, if applied to `CqlVersion`, change which tests are gated.
+
+What a `CapabilityStatement` *does* declare reliably is which operations a server supports, so the
+runner also checks that the configured `CqlOperation` is advertised — the system-level `$cql`
+operation, or `$evaluate` on the `Library` resource — and warns before running roughly 1800 tests
+against a server that does not offer it. A server that cannot be reached, or that declares no
+operations at all, is not treated as a failure: the run proceeds on the configured values.
 
 `Tests` — which tests run and where results land.
 

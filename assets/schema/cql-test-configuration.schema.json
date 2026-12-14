@@ -65,6 +65,38 @@
         "cqlEngineVersion": {
           "type": "string",
           "description": "Which version of the CQL engine is used in this test run"
+        },
+        "CapabilityVersionExtensions": {
+          "type": "object",
+          "description": "Extension urls under which the target server publishes its CQL implementation versions, read from its CapabilityStatement in preference to the values above. cqlVersion defaults to http://hl7.org/fhir/StructureDefinition/cqf-supportedCqlVersion (the Using CQL with FHIR IG's CapabilityStatement profile); the other values have no registered extension and are read only when configured.",
+          "properties": {
+            "cqlVersion": {
+              "type": "string",
+              "format": "uri",
+              "description": "Extension url carrying the CQL language version (default http://hl7.org/fhir/StructureDefinition/cqf-supportedCqlVersion)"
+            },
+            "cqlEngine": {
+              "type": "string",
+              "format": "uri",
+              "description": "Extension url carrying the CQL engine name"
+            },
+            "cqlEngineVersion": {
+              "type": "string",
+              "format": "uri",
+              "description": "Extension url carrying the CQL engine version"
+            },
+            "cqlTranslator": {
+              "type": "string",
+              "format": "uri",
+              "description": "Extension url carrying the CQL translator name"
+            },
+            "cqlTranslatorVersion": {
+              "type": "string",
+              "format": "uri",
+              "description": "Extension url carrying the CQL translator version"
+            }
+          },
+          "additionalProperties": false
         }
       },
       "required": ["CqlFileVersion", "CqlOutputPath"],

@@ -1,3 +1,5 @@
+import type { CapabilityVersionExtensions } from '../cql-engine/capability-statement.js';
+
 // A SkipList/OnlyList entry selects a whole suite when only `testsName` is given, a group when
 // `groupName` is also given, and a single test when `testName` is given as well.
 export interface SkipItem {
@@ -29,6 +31,12 @@ export interface Config {
 		cqlTranslatorVersion?: string;
 		cqlEngine?: string;
 		cqlEngineVersion?: string;
+		/**
+		 * Extension urls under which the target server publishes its CQL implementation versions,
+		 * keyed by the value they carry. `cqlVersion` defaults to the IG's cqf-supportedCqlVersion;
+		 * the others have no registered extension and are read only when configured here.
+		 */
+		CapabilityVersionExtensions?: CapabilityVersionExtensions;
 	};
 	Tests: {
 		ResultsPath: string;
