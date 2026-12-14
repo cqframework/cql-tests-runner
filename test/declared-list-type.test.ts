@@ -366,27 +366,75 @@ describe('a tuple with one field', () => {
 	});
 });
 
-// Also #157. Using CQL with FHIR shows a nested list as one entry per inner list, with the inner
-// list's items as `element` parts, and an empty list as cqf-isEmptyList on the value. So `{{}}`
-// is one entry carrying the marker. An `element` part carrying it is an item that is itself an
-// empty list, so that entry is `{{{}}}`.
-describe('an empty list nested in a list', () => {
-	test('{{}} is one entry carrying cqf-isEmptyList', () => {
+// Also #157. Using CQL with FHIR's "Nested Empty Lists" example: an empty list is a single entry
+// carrying cqf-isEmptyList, in the place where the list's elements would otherwise be. So `{}` of
+// type List<List<T>> is a lone return carrying it, and `{ { } }` is a return whose one part is an
+// element carrying it. Each further level of nesting adds a level of parts.
+describe('empty lists nested in lists', () => {
+	const emptyElement = { name: 'element', _valueBoolean: EMPTY_LIST };
+
+	test('{} of type List<List<T>> is a lone return carrying cqf-isEmptyList', () => {
 		const body = response(typed('List<List<System.Integer>>', { _valueBoolean: EMPTY_LIST }));
-		expect(passes('{{}}', body)).toBe(true);
-		// The IG encodes an empty List<List<T>> the same way, so the wire can't tell `{}` from
-		// `{{}}`, and the expected output decides.
+		expect(extractor.extract(body)).toStrictEqual([]);
 		expect(passes('{}', body)).toBe(true);
+		expect(passes('{{}}', body)).toBe(false);
 	});
 
-	test('an element part carrying cqf-isEmptyList is an empty list inside the inner list', () => {
+	test('{ { } } is a return whose one part is an element carrying it', () => {
+		const body = response(typed('List<List<System.Integer>>', { part: [emptyElement] }));
+		expect(extractor.extract(body)).toStrictEqual([[]]);
+		expect(passes('{{}}', body)).toBe(true);
+		expect(passes('{}', body)).toBe(false);
+		expect(passes('{{{}}}', body)).toBe(false);
+	});
+
+	test('{ { { } } } adds a level of parts', () => {
 		const body = response(
-			typed('List<List<System.Any>>', {
-				part: [{ name: 'element', _valueBoolean: EMPTY_LIST }],
+			typed('List<List<List<System.Integer>>>', {
+				part: [{ name: 'element', part: [emptyElement] }],
 			})
 		);
+		expect(extractor.extract(body)).toStrictEqual([[[]]]);
 		expect(passes('{{{}}}', body)).toBe(true);
 		expect(passes('{{}}', body)).toBe(false);
+	});
+
+	test('the same without a declared type', () => {
+		expect(passes('{}', response(typed(undefined, { _valueBoolean: EMPTY_LIST })))).toBe(true);
+		const nested = response(typed(undefined, { part: [emptyElement] }));
+		expect(passes('{{}}', nested)).toBe(true);
+		expect(passes('{{{}}}', nested)).toBe(false);
+		const deeper = response(
+			typed(undefined, { part: [{ name: 'element', part: [emptyElement] }] })
+		);
+		expect(passes('{{{}}}', deeper)).toBe(true);
+	});
+
+	test('empty and non-empty inner lists side by side', () => {
+		const body = response(
+			typed('List<List<System.Integer>>', { part: [{ name: 'element', valueInteger: 1 }] }),
+			typed('List<List<System.Integer>>', { part: [emptyElement] })
+		);
+		expect(extractor.extract(body)).toStrictEqual([[1], []]);
+		expect(passes('{{1}, {}}', body)).toBe(true);
+		expect(
+			passes(
+				'{{}, {}}',
+				response(
+					typed('List<List<System.Integer>>', { part: [emptyElement] }),
+					typed('List<List<System.Integer>>', { part: [emptyElement] })
+				)
+			)
+		).toBe(true);
+	});
+
+	test('an empty list as a tuple field is still that field', () => {
+		const body = response(
+			typed('Tuple { a List<System.Integer> }', {
+				part: [{ name: 'a', _valueBoolean: EMPTY_LIST }],
+			})
+		);
+		expect(extractor.extract(body)).toStrictEqual({ a: [] });
 	});
 });
 
