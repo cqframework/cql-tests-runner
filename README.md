@@ -147,7 +147,7 @@ To skip tests, add entries to the `SkipList` with a `testsName` and a `reason`. 
         "testsName": "CqlAggregateTest",
         "groupName": "AggregateTests",
         "testName": "RolledOutIntervals",
-        "reason": "CQLtoELM - Could not resolve identifier MedicationRequestIntervals in the current library"
+        "reason": "Skips a single test"
       },
       {
         "testsName": "CqlTypesTest",
