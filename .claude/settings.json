@@ -1,4 +1,12 @@
 {
+  "extraKnownMarketplaces": {
+    "cqf-skills": {
+      "source": {
+        "source": "github",
+        "repo": "cqframework/cqf-skills"
+      }
+    }
+  },
   "enabledPlugins": {
     "cql@cqf-skills": true,
     "cql-mcp@cqf-skills": true
