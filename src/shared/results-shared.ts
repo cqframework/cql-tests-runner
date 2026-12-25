@@ -37,6 +37,7 @@ export class Result implements InternalTestResult {
 	invalid: ResultInvalidKind;
 	expression: string;
 	library?: string;
+	includedLibraries?: string[];
 	capability: CapabilityKV[] = [];
 	evaluationDateTime?: string;
 	evaluationTimezoneOffset?: string;
@@ -117,6 +118,21 @@ export class Result implements InternalTestResult {
 			// to compare against, so skip.
 			this.testStatus = 'skip';
 			this.skipMessage = 'No output specified';
+		}
+
+		// Libraries the test's library includes (testSchema.xsd `includedLibrary`). They are
+		// published to the server ahead of the test's own library, so only a library-style test
+		// can use them; an expression is evaluated in the generated library, which includes none.
+		const included = test.includedLibrary;
+		const includedLibraries =
+			included === undefined ? [] : Array.isArray(included) ? included : [included];
+		if (includedLibraries.length > 0) {
+			if (test.library === undefined) {
+				this.testStatus = 'skip';
+				this.skipMessage = "'includedLibrary' is only supported for library-style tests";
+			} else {
+				this.includedLibraries = includedLibraries;
+			}
 		}
 
 		// A <capability> on the enclosing <group> applies to every test in it, so the

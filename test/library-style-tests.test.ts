@@ -3,6 +3,12 @@ import { afterEach, beforeEach, describe, expect, test, vi, Mock } from 'vitest'
 import { Result, generateParametersResource } from '../src/shared/results-shared.js';
 import { buildCqlLibraryResource, publishTestLibrary } from '../src/shared/library-publisher.js';
 import { Test } from '../src/models/test-types.js';
+import { runTest, type ExecutionContext } from '../src/shared/run-test-core.js';
+import { CQLEngine } from '../src/cql-engine/cql-engine.js';
+import { OnlySelection, SkipSelection } from '../src/conf/test-selection.js';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
 // The shape produced by the XML loader for the library-style test in cqframework/cql-tests#61.
 const libraryCql = `library SimpleOverloadMatching version '1.0.0'
@@ -256,5 +262,184 @@ describe('Library/$evaluate parameters', () => {
 		expect(() => generateParametersResource(result, '$evaluate')).toThrow(
 			/canonical url of the published library/
 		);
+	});
+});
+
+// The shape of cqframework/cql-tests' FluentSameSignatureEarlierIncludeWins: a test library
+// that includes two libraries supplied alongside it as <includedLibrary> elements.
+const includedA = `library IncludeOrderA version '1.0.0'
+
+define fluent function tag(x Integer): 'A'`;
+const includedB = `library IncludeOrderB version '1.0.0'
+
+define fluent function tag(x Integer): 'B'`;
+const includingCql = `library IncludeOrder version '1.0.0'
+
+include IncludeOrderA version '1.0.0' called A
+include IncludeOrderB version '1.0.0' called B
+
+define output: 1.tag()`;
+
+const includingTest = (over: Partial<Test> = {}): Test =>
+	({
+		name: 'IncludeOrder',
+		includedLibrary: [includedA, includedB],
+		library: includingCql,
+		output: { name: 'output', text: "'A'" },
+		capability: [],
+		...over,
+	}) as Test;
+
+describe('included libraries', () => {
+	test('are carried on the result in document order', () => {
+		const result = new Result('FunctionResolution', 'IncludedLibraries', includingTest());
+
+		expect(result.includedLibraries).toEqual([includedA, includedB]);
+		expect(result.library).toBe(includingCql);
+		expect(result.testStatus).toBeUndefined();
+	});
+
+	test('accept a single library given as a bare string', () => {
+		const result = new Result(
+			'FunctionResolution',
+			'IncludedLibraries',
+			includingTest({ includedLibrary: includedA })
+		);
+
+		expect(result.includedLibraries).toEqual([includedA]);
+	});
+
+	test('are absent when the test has none', () => {
+		const result = new Result('OverloadMatching', 'OverloadMatching', libraryTest());
+
+		expect(result.includedLibraries).toBeUndefined();
+	});
+
+	test('skip an expression test, which has no library to include them', () => {
+		const result = new Result('Suite', 'Group', {
+			name: 'Expression',
+			includedLibrary: [includedA],
+			expression: '1',
+			output: '1',
+		} as Test);
+
+		expect(result.testStatus).toBe('skip');
+		expect(result.skipMessage).toMatch(/only supported for library-style tests/);
+	});
+});
+
+describe('loading included libraries', () => {
+	let dir: string;
+
+	afterEach(() => {
+		vi.unstubAllEnvs();
+		vi.resetModules();
+		fs.rmSync(dir, { recursive: true, force: true });
+	});
+
+	const load = async (includes: string[]) => {
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cql-tests-'));
+		fs.writeFileSync(
+			path.join(dir, 'Includes.xml'),
+			`<tests xmlns="http://hl7.org/fhirpath/tests" name="Includes">
+	<group name="Group">
+		<test name="Test">
+${includes.map(src => `			<includedLibrary>${src}</includedLibrary>`).join('\n')}
+			<library>${includingCql}</library>
+			<output name="output">'A'</output>
+		</test>
+	</group>
+</tests>`
+		);
+		vi.stubEnv('CQL_TESTS_PATH', dir);
+		vi.resetModules();
+		const { TestLoader } = await import('../src/loaders/test-loader.js');
+		return TestLoader.load()[0].group[0].test[0] as Test;
+	};
+
+	test('yields an array for one included library', async () => {
+		const loaded = await load([includedA]);
+
+		expect(loaded.includedLibrary).toEqual([includedA]);
+	});
+
+	test('yields an array in document order for several', async () => {
+		const loaded = await load([includedA, includedB]);
+
+		expect(loaded.includedLibrary).toEqual([includedA, includedB]);
+	});
+});
+
+describe('running a test with included libraries', () => {
+	const baseUrl = 'http://localhost:8080/fhir';
+
+	const contextFor = (): ExecutionContext => {
+		const cqlEngine = new CQLEngine(baseUrl, '$evaluate');
+		return {
+			config: {
+				FhirServer: { BaseUrl: baseUrl, CqlOperation: '$evaluate' },
+				Build: { CqlFileVersion: '1.0.0' },
+			} as any,
+			cqlEngine,
+			cvl: { parse: (text: string) => text },
+			tests: [],
+			resultExtractor: { extract: () => "'A'" } as any,
+			skip: new SkipSelection([]),
+			only: new OnlySelection([]),
+			runInstant: new Date('2026-12-25T12:00:00Z'),
+		};
+	};
+
+	const calls = () =>
+		(global.fetch as any).mock.calls.map(
+			([url, init]: [string, any]) => `${init.method} ${url}`
+		);
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	test('publishes them before the test library and removes them after it', async () => {
+		vi.spyOn(global, 'fetch').mockImplementation((async () => ({
+			status: 200,
+			text: () => Promise.resolve(''),
+			json: () => Promise.resolve({ resourceType: 'Parameters', parameter: [] }),
+		})) as any);
+		const result = new Result('FunctionResolution', 'IncludedLibraries', includingTest());
+
+		await runTest(result, contextFor());
+
+		expect(calls()).toEqual([
+			`PUT ${baseUrl}/Library/cql-tests-IncludeOrderA`,
+			`PUT ${baseUrl}/Library/cql-tests-IncludeOrderB`,
+			`PUT ${baseUrl}/Library/cql-tests-IncludeOrder`,
+			expect.stringMatching(/^POST .*\$evaluate$/),
+			`DELETE ${baseUrl}/Library/cql-tests-IncludeOrder`,
+			`DELETE ${baseUrl}/Library/cql-tests-IncludeOrderB`,
+			`DELETE ${baseUrl}/Library/cql-tests-IncludeOrderA`,
+		]);
+		const evaluate = JSON.parse((global.fetch as any).mock.calls[3][1].body);
+		expect(evaluate.parameter[0].valueCanonical).toBe(
+			'https://hl7.org/fhir/uv/cql/Library/IncludeOrder|1.0.0'
+		);
+	});
+
+	test('removes the libraries already published when a later one fails to publish', async () => {
+		vi.spyOn(global, 'fetch').mockImplementation((async (url: string, init: any) => ({
+			status: init.method === 'PUT' && url.endsWith('IncludeOrderB') ? 422 : 200,
+			text: () => Promise.resolve(''),
+			json: () => Promise.resolve({ resourceType: 'Parameters', parameter: [] }),
+		})) as any);
+		const result = new Result('FunctionResolution', 'IncludedLibraries', includingTest());
+
+		await runTest(result, contextFor());
+
+		expect(result.testStatus).toBe('error');
+		expect(result.error?.message).toMatch(/Failed to publish library IncludeOrderB/);
+		expect(calls()).toEqual([
+			`PUT ${baseUrl}/Library/cql-tests-IncludeOrderA`,
+			`PUT ${baseUrl}/Library/cql-tests-IncludeOrderB`,
+			`DELETE ${baseUrl}/Library/cql-tests-IncludeOrderA`,
+		]);
 	});
 });
