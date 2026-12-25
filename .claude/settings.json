@@ -1,0 +1,6 @@
+{
+  "enabledPlugins": {
+    "cql@cqf-skills": true,
+    "cql-mcp@cqf-skills": true
+  }
+}
