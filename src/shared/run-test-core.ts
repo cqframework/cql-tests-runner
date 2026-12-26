@@ -12,6 +12,12 @@ import { resultsEqual } from './results-utils.js';
 import { formatActualValue } from '../test-results/cql-test-results.js';
 import { publishTestLibrary } from './library-publisher.js';
 import type { PublishedLibrary } from './library-publisher.js';
+import {
+	declaresOperation,
+	readCqlVersions,
+	readServerSoftware,
+	resolveValue,
+} from '../cql-engine/capability-statement.js';
 import type { OnlySelection, SkipSelection } from '../conf/test-selection.js';
 import { TIMEZONE_HEADER_NAME, resolveEvaluationTiming } from './evaluation-context.js';
 import {
@@ -59,7 +65,9 @@ export async function createExecutionContext(configData: any): Promise<Execution
 		build?.cqlEngine ?? '',
 		build?.cqlEngineVersion ?? ''
 	);
-	cqlEngine.cqlVersion = config.Build?.CqlVersion || '1.5';
+	// Prefer what the server declares about its CQL implementation (cqf-supportedCqlVersion, plus any
+	// configured extensions), falling back to the configured values; the source is logged.
+	await applyEngineVersions(cqlEngine, config);
 
 	cqlEngine.evaluationRequestSupport = await probeEvaluationRequestSupport(
 		cqlEngine.apiUrl!,
@@ -101,6 +109,76 @@ export async function createExecutionContext(configData: any): Promise<Execution
 		only,
 		runInstant: new Date(),
 	};
+}
+
+/**
+ * Resolves the engine/translator/CQL versions onto `cqlEngine`, preferring values the server
+ * declares in its CapabilityStatement and falling back to the configuration file for anything it
+ * does not declare. Also checks that the configured operation is one the server advertises.
+ *
+ * Nothing here fails a run: an unreachable or uninformative CapabilityStatement leaves every value
+ * at its configured setting, which is the behaviour from before detection existed.
+ */
+async function applyEngineVersions(cqlEngine: CQLEngine, config: ConfigLoader): Promise<void> {
+	const build = config.Build;
+	const capabilityStatement = await cqlEngine.fetch();
+	const declared = readCqlVersions(capabilityStatement, build?.CapabilityVersionExtensions);
+
+	const resolved = {
+		cqlVersion: resolveValue(declared.cqlVersion, build?.CqlVersion || '1.5'),
+		cqlEngine: resolveValue(declared.cqlEngine, build?.cqlEngine),
+		cqlEngineVersion: resolveValue(declared.cqlEngineVersion, build?.cqlEngineVersion),
+		cqlTranslator: resolveValue(declared.cqlTranslator, build?.cqlTranslator),
+		cqlTranslatorVersion: resolveValue(
+			declared.cqlTranslatorVersion,
+			build?.cqlTranslatorVersion
+		),
+	};
+
+	cqlEngine.cqlVersion = resolved.cqlVersion.value;
+	cqlEngine.cqlEngine = resolved.cqlEngine.value;
+	cqlEngine.cqlEngineVersion = resolved.cqlEngineVersion.value;
+	cqlEngine.cqlTranslator = resolved.cqlTranslator.value;
+	cqlEngine.cqlTranslatorVersion = resolved.cqlTranslatorVersion.value;
+
+	const fromServer = Object.entries(resolved)
+		.filter(([, r]) => r.source === 'capability-statement')
+		.map(([field, r]) => `${field}=${r.value}`);
+	if (fromServer.length > 0) {
+		console.log(`Versions declared by the server: ${fromServer.join(', ')}`);
+	} else if (capabilityStatement !== undefined) {
+		console.log(
+			'The server declares no CQL version (cqf-supportedCqlVersion) or configured version extension; using the configured values.'
+		);
+	}
+	const configuredCqlVersion = build?.CqlVersion;
+	if (
+		resolved.cqlVersion.source === 'capability-statement' &&
+		configuredCqlVersion &&
+		compareVersions(configuredCqlVersion, resolved.cqlVersion.value) !== 0
+	) {
+		console.warn(
+			`The server declares CQL ${resolved.cqlVersion.value}, but Build.CqlVersion is ${configuredCqlVersion}; tests are gated at ${resolved.cqlVersion.value}.`
+		);
+	}
+
+	// The FHIR server's own software is not the CQL engine's identity, so it is reported alongside
+	// rather than substituted for it.
+	const software = readServerSoftware(capabilityStatement);
+	if (software.name !== undefined || software.version !== undefined) {
+		console.log(
+			`FHIR server software: ${software.name ?? 'unknown'} ${software.version ?? ''}`.trim() +
+				(software.fhirVersion !== undefined ? ` (FHIR ${software.fhirVersion})` : '')
+		);
+	}
+
+	const operation = config.FhirServer.CqlOperation;
+	const supported = declaresOperation(capabilityStatement, operation);
+	if (supported === false) {
+		console.warn(
+			`The server's CapabilityStatement does not declare the ${operation} operation this run is configured to use; tests are likely to fail.`
+		);
+	}
 }
 
 /**

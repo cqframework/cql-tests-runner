@@ -52,7 +52,8 @@ export class RunCommand {
 				cqlTranslator: config.Build?.cqlTranslator,
 				cqlTranslatorVersion: config.Build?.cqlTranslatorVersion,
 				cqlEngine: config.Build?.cqlEngine,
-				cqlEngineVersion: config.Build?.cqlEngineVersion
+				cqlEngineVersion: config.Build?.cqlEngineVersion,
+				CapabilityVersionExtensions: config.Build?.CapabilityVersionExtensions
 			},
 			Tests: {
 				ResultsPath: config.Tests.ResultsPath,
