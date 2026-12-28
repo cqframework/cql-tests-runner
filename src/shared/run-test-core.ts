@@ -229,6 +229,7 @@ export async function runTest(
 	result.evaluationTimestamp = timing.timestamp;
 
 	let publishedLibrary: PublishedLibrary | undefined;
+	const publishedIncludes: PublishedLibrary[] = [];
 
 	try {
 		console.log('Running test %s:%s:%s', result.testsName, result.groupName, result.testName);
@@ -236,6 +237,13 @@ export async function runTest(
 		// A library-style test's CQL has to exist on the server before Library/$evaluate can
 		// resolve it by canonical url; it is removed again in the finally below.
 		if (result.library !== undefined) {
+			// Libraries it includes go first, in document order, so that the server can resolve
+			// the test library's include declarations when it translates it.
+			for (const included of result.includedLibraries ?? []) {
+				publishedIncludes.push(
+					await publishTestLibrary(config.FhirServer.BaseUrl, included)
+				);
+			}
 			publishedLibrary = await publishTestLibrary(config.FhirServer.BaseUrl, result.library);
 		}
 
@@ -299,6 +307,9 @@ export async function runTest(
 		// Remove the library whether or not evaluation succeeded, so a failing test does not
 		// leave a resource behind on the server for the next run to trip over.
 		await publishedLibrary?.remove();
+		for (const included of publishedIncludes.reverse()) {
+			await included.remove();
+		}
 	}
 
 	console.log(

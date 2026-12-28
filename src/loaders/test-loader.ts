@@ -5,7 +5,7 @@ import type { Tests } from '../models/test-types.js';
 
 const testsPath = process.env.CQL_TESTS_PATH || 'cql-tests/tests/cql';
 
-const alwaysArray = ['tests.group', 'tests.group.test'];
+const alwaysArray = ['tests.group', 'tests.group.test', 'tests.group.test.includedLibrary'];
 
 const options: X2jOptions = {
 	ignoreAttributes: false,

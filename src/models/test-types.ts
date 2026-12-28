@@ -41,6 +41,11 @@ export interface Test {
 	// A test provides EITHER an expression OR a full CQL library (mutually exclusive; see testSchema.xsd).
 	expression?: string | TestExpression;
 	library?: string | TestLibrary;
+	/**
+	 * The CQL source of libraries the test's `library` includes (testSchema.xsd `includedLibrary`).
+	 * The loader yields an array; a bare string is accepted for a single library.
+	 */
+	includedLibrary?: string | string[];
 	/** One <capability> element parses to a bare object; two or more to an array. */
 	capability?: CapabilityKV | CapabilityKV[];
 	output?: string | TestOutput | string[] | TestOutput[];
@@ -101,6 +106,9 @@ export interface InternalTestResult {
 	// a FHIR Library resource. (For these tests, `expression` holds the name of the define whose
 	// result is compared.)
 	library?: string;
+	// For library-style tests: the CQL source of the libraries `library` includes, published to
+	// the server before it and removed after it.
+	includedLibraries?: string[];
 	capability?: CapabilityKV[];
 	evaluationDateTime?: string;
 	evaluationTimezoneOffset?: string;
